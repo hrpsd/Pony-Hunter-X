@@ -24,6 +24,8 @@ namespace
 
 	using FMipChain = std::vector<std::vector<uint8_t>>;
 
+	static_assert(static_cast<int32>(ECountryLayer::FrontTrees) + 1 == static_cast<int32>(CountrysidePainter::ELayer::Count), "ECountryLayer must list the painter's layers, in the same order");
+
 	CountrysidePainter::ELayer ToPainterLayer(ECountryLayer Layer)
 	{
 		return static_cast<CountrysidePainter::ELayer>(static_cast<int32>(Layer));
@@ -122,6 +124,7 @@ AParallaxLandscapeActor::AParallaxLandscapeActor()
 	AddLayer(ECountryLayer::Farmland, 0.3f, 0.f, 450.f);
 	AddLayer(ECountryLayer::Meadow, 0.5f, 0.f, 300.f);
 	AddLayer(ECountryLayer::Foreground, 0.8f, 0.f, 150.f);
+	AddLayer(ECountryLayer::FrontTrees, 1.6f, 0.f, -600.f);
 }
 
 void AParallaxLandscapeActor::BeginPlay()
@@ -135,7 +138,7 @@ void AParallaxLandscapeActor::BuildLayers()
 {
 	// One state per enabled layer kind, ordered far to near.
 	LayerStates.Reset();
-	for (int32 Kind = 0; Kind <= static_cast<int32>(ECountryLayer::Foreground); ++Kind)
+	for (int32 Kind = 0; Kind <= static_cast<int32>(ECountryLayer::FrontTrees); ++Kind)
 	{
 		const FCountryParallaxLayer* Config = LandscapeLayers.FindByPredicate([Kind](const FCountryParallaxLayer& Candidate)
 		{
@@ -147,7 +150,7 @@ void AParallaxLandscapeActor::BuildLayers()
 			State.Layer = Config->Layer;
 			State.ParallaxFactor = Config->ParallaxFactor;
 			State.Drift = Config->Drift;
-			State.DepthBehindPlane = FMath::Max(1.f, Config->DepthBehindPlane);
+			State.DepthBehindPlane = Config->DepthBehindPlane;
 		}
 	}
 
@@ -190,7 +193,9 @@ void AParallaxLandscapeActor::BuildLayers()
 		Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
 		Mesh->SetGenerateOverlapEvents(false);
 		Mesh->SetCastShadow(false);
-		Mesh->SetTranslucentSortPriority(BaseSortPriority + static_cast<int32>(Layer));
+		// Layers behind the gameplay plane draw before the horses, layers in front of it after them.
+		const bool bInFront = LayerStates[Index].DepthBehindPlane < 0.f;
+		Mesh->SetTranslucentSortPriority((bInFront ? FrontSortPriority : BaseSortPriority) + static_cast<int32>(Layer));
 		Mesh->RegisterComponent();
 		Mesh->SetWorldTransform(FTransform::Identity);
 		Mesh->SetMaterial(0, LayerMID);
@@ -316,11 +321,12 @@ void AParallaxLandscapeActor::UpdateLayerQuads()
 			continue;
 		}
 
-		const double Depth = PlaneDistance + State.DepthBehindPlane;
+		// Layers in front of the plane must stay well clear of the camera's near clipping plane.
+		const double Depth = FMath::Max(PlaneDistance + State.DepthBehindPlane, PlaneDistance * 0.1);
 		auto ToWorld = [&](double X, double Z)
 		{
 			const FVector OnPlane = PlaneOrigin + Right * X + Up * Z;
-			// Push the point back along its view ray so it keeps the same place on screen.
+			// Slide the point along its view ray so it keeps the same place on screen.
 			return bOrthographic ? OnPlane + Forward * State.DepthBehindPlane : View.Location + (OnPlane - View.Location) * (Depth / PlaneDistance);
 		};
 		const double Scroll = Spec.bTileX ? State.Offset : 0.0;

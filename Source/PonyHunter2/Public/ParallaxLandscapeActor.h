@@ -10,7 +10,7 @@ class UMaterialInterface;
 class UProceduralMeshComponent;
 class UTexture2D;
 
-/** The painted layers of the countryside backdrop, from farthest to nearest. */
+/** The painted layers of the countryside, from farthest to nearest. */
 UENUM(BlueprintType)
 enum class ECountryLayer : uint8
 {
@@ -20,7 +20,9 @@ enum class ECountryLayer : uint8
 	FarHills,
 	Farmland,
 	Meadow,
-	Foreground
+	Foreground,
+	/** Large varied trees right in front of the camera, drawn over the horses. */
+	FrontTrees UMETA(DisplayName = "Front Trees")
 };
 
 USTRUCT(BlueprintType)
@@ -34,7 +36,7 @@ struct FCountryParallaxLayer
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Parallax")
 	bool bEnabled = true;
 
-	/** Fraction of ScrollSpeed this layer moves at: 0 stays still, 1 moves at the full speed. */
+	/** Fraction of ScrollSpeed this layer moves at: 0 stays still, 1 moves at the full speed, above 1 for layers in front of the action. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Parallax", meta = (ClampMin = "0"))
 	float ParallaxFactor = 0.f;
 
@@ -42,16 +44,20 @@ struct FCountryParallaxLayer
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Parallax")
 	float Drift = 0.f;
 
-	/** Distance behind the gameplay plane, along the camera's view. Only affects depth sorting and post effects, not the on-screen size. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Parallax", meta = (ClampMin = "1"))
+	/**
+	 * Distance behind the gameplay plane, along the camera's view. Negative puts the layer in front of the plane,
+	 * where it is drawn over the horses (see FrontSortPriority). Does not change the layer's size on screen.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Parallax")
 	float DepthBehindPlane = 100.f;
 };
 
 /**
- * Procedurally painted 2D countryside that scrolls slowly behind the gameplay plane with parallax.
+ * Procedurally painted 2D countryside that scrolls slowly with parallax: a backdrop behind the gameplay plane
+ * and a layer of large trees in front of it.
  *
  * The actor's location marks the gameplay plane (where the horses run). Each layer is a camera-facing
- * quad pushed back behind that plane and scaled so it always fills the view, whatever the camera,
+ * quad set behind or in front of that plane and scaled so it always fills the view, whatever the camera,
  * field of view or aspect ratio. The layer art is generated at BeginPlay, so no texture assets are needed.
  */
 UCLASS()
@@ -83,9 +89,16 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Parallax")
 	TObjectPtr<UMaterialInterface> LayerMaterial;
 
-	/** Translucent sort priority of the farthest layer; nearer layers count up from it. Must stay below the horses' priorities. */
+	/** Translucent sort priority of the farthest layer behind the gameplay plane; nearer layers count up from it. Must stay below the horses' priorities. */
 	UPROPERTY(EditAnywhere, Category = "Parallax")
 	int32 BaseSortPriority = -100;
+
+	/**
+	 * Translucent sort priority of the layers in front of the gameplay plane (negative DepthBehindPlane).
+	 * Must stay above the horses' priorities, which count up as horses spawn, and below the crosshair's (1,000,000).
+	 */
+	UPROPERTY(EditAnywhere, Category = "Parallax")
+	int32 FrontSortPriority = 900000;
 
 protected:
 	virtual void BeginPlay() override;

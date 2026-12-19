@@ -24,6 +24,8 @@ namespace CountrysidePainter
 		Farmland,
 		Meadow,
 		Foreground,
+		/** Large trees right in front of the camera, drawn over the action. */
+		FrontTrees,
 		Count
 	};
 

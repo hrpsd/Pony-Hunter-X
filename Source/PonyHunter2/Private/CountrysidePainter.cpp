@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <utility>
 
 namespace CountrysidePainter
 {
@@ -2019,6 +2020,976 @@ namespace
 		}
 	}
 
+	// ------------------------------------------------------------------------------------------
+	// Front trees: big trees right in front of the camera, drawn over the action. They are seen
+	// much larger than anything in the backdrop, so their leaf clumps are shaded as lit volumes
+	// and their bark texture follows the wood.
+	// ------------------------------------------------------------------------------------------
+
+	/** Sun direction for the big trees, in texel space (X right, Y down, Z towards the viewer): high on the left. */
+	constexpr float TreeLightX = -0.61f;
+	constexpr float TreeLightY = -0.61f;
+	constexpr float TreeLightZ = 0.51f;
+
+	/** Plane Z the big trees grow from, below the bottom of the view. */
+	constexpr float TreeBaseZ = -1320.f;
+
+	/** Five tones, from deep shadow to highlight. */
+	struct FTones
+	{
+		FRGB Tone[5];
+	};
+
+	constexpr FTones OakLeaves{{{0.06f, 0.16f, 0.05f}, {0.13f, 0.3f, 0.09f}, {0.25f, 0.46f, 0.14f}, {0.42f, 0.62f, 0.2f}, {0.66f, 0.79f, 0.34f}}};
+	constexpr FTones BirchLeaves{{{0.13f, 0.25f, 0.06f}, {0.28f, 0.46f, 0.12f}, {0.47f, 0.65f, 0.19f}, {0.67f, 0.8f, 0.29f}, {0.86f, 0.92f, 0.5f}}};
+	constexpr FTones FirNeedles{{{0.03f, 0.09f, 0.08f}, {0.06f, 0.19f, 0.15f}, {0.12f, 0.31f, 0.22f}, {0.22f, 0.45f, 0.3f}, {0.4f, 0.6f, 0.4f}}};
+	constexpr FTones WillowLeaves{{{0.11f, 0.2f, 0.05f}, {0.25f, 0.39f, 0.1f}, {0.44f, 0.59f, 0.17f}, {0.63f, 0.75f, 0.29f}, {0.82f, 0.88f, 0.5f}}};
+	constexpr FTones PoplarLeaves{{{0.04f, 0.13f, 0.06f}, {0.1f, 0.26f, 0.1f}, {0.2f, 0.41f, 0.16f}, {0.36f, 0.56f, 0.26f}, {0.62f, 0.74f, 0.52f}}};
+	constexpr FTones Blossom{{{0.52f, 0.22f, 0.34f}, {0.76f, 0.42f, 0.54f}, {0.93f, 0.63f, 0.73f}, {0.99f, 0.81f, 0.87f}, {1.f, 0.95f, 0.97f}}};
+	constexpr FTones CherryLeaves{{{0.1f, 0.18f, 0.06f}, {0.2f, 0.33f, 0.1f}, {0.33f, 0.48f, 0.15f}, {0.48f, 0.62f, 0.22f}, {0.66f, 0.76f, 0.36f}}};
+	constexpr FTones PineNeedles{{{0.04f, 0.12f, 0.11f}, {0.09f, 0.23f, 0.19f}, {0.17f, 0.35f, 0.28f}, {0.29f, 0.49f, 0.37f}, {0.5f, 0.65f, 0.48f}}};
+	constexpr FTones ShrubLeaves{{{0.05f, 0.14f, 0.05f}, {0.11f, 0.27f, 0.08f}, {0.21f, 0.42f, 0.12f}, {0.36f, 0.57f, 0.18f}, {0.56f, 0.72f, 0.3f}}};
+	constexpr FTones OakBark{{{0.1f, 0.08f, 0.07f}, {0.21f, 0.17f, 0.13f}, {0.33f, 0.28f, 0.22f}, {0.47f, 0.41f, 0.33f}, {0.62f, 0.56f, 0.46f}}};
+	constexpr FTones WillowBark{{{0.11f, 0.1f, 0.08f}, {0.23f, 0.21f, 0.16f}, {0.36f, 0.33f, 0.26f}, {0.5f, 0.46f, 0.37f}, {0.64f, 0.6f, 0.5f}}};
+	constexpr FTones BirchBark{{{0.3f, 0.29f, 0.28f}, {0.56f, 0.55f, 0.53f}, {0.78f, 0.77f, 0.74f}, {0.9f, 0.89f, 0.86f}, {0.98f, 0.97f, 0.94f}}};
+	constexpr FTones PineBarkLow{{{0.12f, 0.09f, 0.07f}, {0.25f, 0.18f, 0.13f}, {0.39f, 0.29f, 0.21f}, {0.53f, 0.41f, 0.3f}, {0.66f, 0.54f, 0.41f}}};
+	constexpr FTones PineBarkHigh{{{0.27f, 0.13f, 0.08f}, {0.46f, 0.24f, 0.13f}, {0.64f, 0.37f, 0.21f}, {0.77f, 0.5f, 0.31f}, {0.88f, 0.66f, 0.47f}}};
+	constexpr FTones CherryBark{{{0.1f, 0.05f, 0.05f}, {0.21f, 0.11f, 0.1f}, {0.35f, 0.19f, 0.17f}, {0.5f, 0.29f, 0.25f}, {0.68f, 0.47f, 0.41f}}};
+
+	FRGB SampleTones(const FTones& Palette, float V)
+	{
+		const float Scaled = Clamp01(V) * 3.999f;
+		const int32_t Index = static_cast<int32_t>(Scaled);
+		// Mostly flat tones with short blends between them, like the cel shading of the rest of the scene.
+		return Mix(Palette.Tone[Index], Palette.Tone[Index + 1], SmoothStep(0.25f, 0.75f, Scaled - static_cast<float>(Index)));
+	}
+
+	float AlphaAt(const FCanvas& C, float X, float Y)
+	{
+		const int32_t IX = C.Column(static_cast<int32_t>(std::floor(X)));
+		const int32_t IY = static_cast<int32_t>(std::floor(Y));
+		if (IX < 0 || IY < 0 || IY >= C.H)
+		{
+			return 0.f;
+		}
+		return C.Px[(static_cast<size_t>(IY) * C.W + IX) * 4 + 3];
+	}
+
+	/** A rounded mass of leaves, in texels. */
+	struct FLeafClump
+	{
+		float X = 0.f;
+		float Y = 0.f;
+		float R = 1.f;
+		/** Height over width: below 1 for flat pads of needles, above 1 for upright masses. */
+		float Squash = 1.f;
+		/** Brightness multiplier: clumps deep inside a crown are darker. */
+		float Light = 1.f;
+	};
+
+	struct FFoliageStyle
+	{
+		const FTones* Palette = &OakLeaves;
+		/** Size of the leaf texture, in plane units. */
+		float LeafSize = 24.f;
+		/** How ragged the clump outlines are, from 0 (smooth) to about 0.35 (airy). */
+		float Ragged = 0.2f;
+		/** Loose leaves around the silhouette, per leaf-width of clump outline. */
+		float Fringe = 0.3f;
+	};
+
+	/** Appends clumps sorted by decreasing key, so the clumps with the largest keys end up furthest back. */
+	void AppendBackToFront(std::vector<std::pair<float, FLeafClump>>& Items, std::vector<FLeafClump>& Out)
+	{
+		std::stable_sort(Items.begin(), Items.end(), [](const std::pair<float, FLeafClump>& A, const std::pair<float, FLeafClump>& B) { return A.first > B.first; });
+		for (const std::pair<float, FLeafClump>& Item : Items)
+		{
+			Out.push_back(Item.second);
+		}
+		Items.clear();
+	}
+
+	/**
+	 * Paints overlapping leaf clumps (later ones in front). Each clump is shaded like a ball lit from the upper left,
+	 * casts a soft shadow on the clumps behind it, and leaf-sized noise breaks up its tones and outline.
+	 * The crown darkens from ShadeTopY down to ShadeBottomY, where little light gets in.
+	 */
+	void PaintFoliage(FCanvas& C, const std::vector<FLeafClump>& Clumps, const FFoliageStyle& Style, float ShadeTopY, float ShadeBottomY, uint32_t Seed)
+	{
+		if (Clumps.empty())
+		{
+			return;
+		}
+		const float Reach = 1.f + Style.Ragged;
+		float X0 = Clumps[0].X;
+		float X1 = Clumps[0].X;
+		float Y0 = Clumps[0].Y;
+		float Y1 = Clumps[0].Y;
+		for (const FLeafClump& Clump : Clumps)
+		{
+			X0 = std::min(X0, Clump.X - Clump.R * Reach - 2.f);
+			X1 = std::max(X1, Clump.X + Clump.R * Reach + 2.f);
+			Y0 = std::min(Y0, Clump.Y - Clump.R * Clump.Squash * Reach - 2.f);
+			Y1 = std::max(Y1, Clump.Y + Clump.R * Clump.Squash * Reach + 2.f);
+		}
+		const float Leaf = C.T(Style.LeafSize);
+		const FNoiseField LeafBig(Leaf, Leaf, 0, 2, Seed);
+		const FNoiseField LeafSmall(Leaf * 0.38f, Leaf * 0.38f, 0, 1, Seed ^ 0x51u);
+		const FNoiseField Outline(Leaf * 0.7f, Leaf * 0.7f, 0, 2, Seed ^ 0x52u);
+		const int32_t Count = static_cast<int32_t>(Clumps.size());
+
+		ForBox(C, X0, Y0, X1, Y1, [&](int32_t X, int32_t Y, float SX, float SY)
+		{
+			const float Rough = 1.f + Style.Ragged * Signed(Outline(SX, SY));
+			float Remaining = 1.f;
+			float Covered = 0.f;
+			float Shadow = 0.f;
+			float Texture = -1.f;
+			FRGB Sum{0.f, 0.f, 0.f};
+			for (int32_t I = Count - 1; I >= 0 && Remaining > 0.004f; --I)
+			{
+				const FLeafClump& Clump = Clumps[static_cast<size_t>(I)];
+				const float DX = SX - Clump.X;
+				const float DY = (SY - Clump.Y) / Clump.Squash;
+				const float Near = Clump.R * (Reach + 0.45f) + 1.f;
+				if (std::abs(DX) > Near || std::abs(DY) > Near)
+				{
+					continue;
+				}
+				const float Dist = std::sqrt(DX * DX + DY * DY);
+				const float Radius = Clump.R * Rough;
+				const float Cov = Clamp01(Radius - Dist + 0.5f);
+				if (Cov <= 0.f)
+				{
+					// Just outside a clump that is in front: it shades whatever lies below and right of it.
+					const float Gap = (Dist - Radius) / (Clump.R * 0.45f);
+					if (Gap < 1.f)
+					{
+						const float Facing = Clamp01(0.3f + 0.7f * (DX + DY) / (Dist * 1.4142f + 1e-3f));
+						Shadow = std::max(Shadow, (1.f - Gap) * Facing);
+					}
+					continue;
+				}
+				if (Texture < -0.5f)
+				{
+					Texture = 0.55f * (LeafBig(SX, SY) - 0.5f) + 0.15f * (LeafSmall(SX, SY) - 0.5f);
+				}
+				const float NX = DX / std::max(Radius, 1.f);
+				const float NY = DY / std::max(Radius, 1.f);
+				const float NZ = std::sqrt(std::max(0.f, 1.f - NX * NX - NY * NY));
+				const float Diffuse = NX * TreeLightX + NY * TreeLightY + NZ * TreeLightZ;
+				const float Tone = (0.42f + 0.42f * Diffuse + Texture) * Clump.Light - 0.22f * SmoothStep(ShadeTopY, ShadeBottomY, SY) - 0.3f * Shadow;
+				const float Take = Remaining * Cov;
+				Sum = Add(Sum, Mul(SampleTones(*Style.Palette, Tone), Take));
+				Covered += Take;
+				Remaining -= Take;
+			}
+			if (Covered > 0.f)
+			{
+				C.Blend(X, Y, Mul(Sum, 1.f / Covered), Covered);
+			}
+		});
+
+		// Loose leaves sticking out of the outer silhouette (never inside it, where other clumps hide them).
+		FRng Rng(Seed, 7);
+		for (const FLeafClump& Clump : Clumps)
+		{
+			const int32_t Leaves = static_cast<int32_t>(Tau * Clump.R * Style.Fringe / std::max(Leaf * 0.5f, 1.f));
+			for (int32_t I = 0; I < Leaves; ++I)
+			{
+				const float Angle = Rng.Range(0.f, Tau);
+				const float CA = std::cos(Angle);
+				const float SA = std::sin(Angle);
+				const float Dist = Clump.R * Rng.Range(0.92f, 1.12f);
+				const float LX = Clump.X + CA * Dist;
+				const float LY = Clump.Y + SA * Dist * Clump.Squash;
+				if (AlphaAt(C, LX, LY) > 0.5f)
+				{
+					continue;
+				}
+				const float Size = Leaf * Rng.Range(0.18f, 0.32f);
+				const float Tilt = Angle + Rng.Range(-0.8f, 0.8f);
+				const float Tone = (0.42f + 0.38f * (CA * TreeLightX + SA * TreeLightY) + Rng.Range(-0.12f, 0.12f)) * Clump.Light - 0.22f * SmoothStep(ShadeTopY, ShadeBottomY, LY);
+				FillCapsule(C, LX - std::cos(Tilt) * Size, LY - std::sin(Tilt) * Size, LX + std::cos(Tilt) * Size, LY + std::sin(Tilt) * Size, Size * 0.55f, Size * 0.2f, SampleTones(*Style.Palette, Tone));
+			}
+		}
+	}
+
+	/** A point on the axis of a branch, in texels, with the branch radius there. */
+	struct FLimbNode
+	{
+		float X = 0.f;
+		float Y = 0.f;
+		float R = 1.f;
+	};
+
+	enum class EBark : int32_t
+	{
+		Oak,
+		Willow,
+		Birch,
+		Pine,
+		Cherry
+	};
+
+	/**
+	 * Bark colour at a point given in wood coordinates (texels): Around runs across the branch, Along from its base.
+	 * Across is -1 on the left edge of the branch and 1 on the right; Lit is the light level; Z the plane height.
+	 */
+	FRGB BarkColor(const FCanvas& C, EBark Bark, float Around, float Along, float Across, float Lit, float Z, float DarkBase, uint32_t Seed)
+	{
+		switch (Bark)
+		{
+		case EBark::Birch:
+		{
+			FRGB Col = SampleTones(BirchBark, Lit + 0.08f * Signed(Noise2(Around / C.T(10.f), Along / C.T(30.f), 0, Seed)));
+			// Lenticels: short dark horizontal dashes.
+			const float Dash = Noise2(Around / C.T(26.f), Along / C.T(4.f), 0, Seed ^ 0x11u);
+			Col = Mix(Col, FRGB{0.14f, 0.12f, 0.11f}, SmoothStep(0.7f, 0.8f, Dash) * 0.85f);
+			// Black scars.
+			const float Scar = Noise2(Around / C.T(20.f), Along / C.T(28.f), 0, Seed ^ 0x12u);
+			Col = Mix(Col, FRGB{0.1f, 0.09f, 0.08f}, SmoothStep(0.76f, 0.82f, Scar));
+			// The foot of a birch turns dark and fissured.
+			if (DarkBase > 0.f)
+			{
+				const float Edge = Along + C.T(70.f) * Signed(Noise2(Around / C.T(12.f), Along / C.T(40.f), 0, Seed ^ 0x13u));
+				const float Foot = 1.f - SmoothStep(DarkBase * 0.55f, DarkBase, Edge);
+				const float Fissure = Noise2(Around / C.T(6.f), Along / C.T(40.f), 0, Seed ^ 0x14u);
+				Col = Mix(Col, SampleTones(OakBark, Lit * 0.85f - 0.3f * SmoothStep(0.45f, 0.6f, Fissure)), Foot);
+			}
+			return Col;
+		}
+		case EBark::Pine:
+		{
+			// Grey-brown plates low down, thin orange flakes higher up.
+			const float Plate = Noise2(Around / C.T(11.f), Along / C.T(20.f), 0, Seed);
+			const float Crack = 1.f - SmoothStep(0.f, 0.06f, std::abs(Plate - 0.5f));
+			const float Flake = Signed(Noise2(Around / C.T(4.f), Along / C.T(7.f), 0, Seed ^ 0x21u));
+			const float Tone = Lit + 0.1f * Flake - 0.35f * Crack;
+			return Mix(SampleTones(PineBarkLow, Tone), SampleTones(PineBarkHigh, Tone + 0.05f), SmoothStep(250.f, 950.f, Z));
+		}
+		case EBark::Cherry:
+		{
+			// Glossy red-brown bark ringed with pale horizontal bands.
+			FRGB Col = SampleTones(CherryBark, Lit + 0.08f * Signed(Noise2(Around / C.T(8.f), Along / C.T(25.f), 0, Seed)));
+			const float Band = Noise2(Around / C.T(30.f), Along / C.T(3.f), 0, Seed ^ 0x31u);
+			Col = Mix(Col, Lighten(Col, 0.35f), SmoothStep(0.68f, 0.78f, Band) * 0.8f);
+			return Mix(Col, FRGB{0.85f, 0.7f, 0.66f}, SmoothStep(0.8f, 0.95f, Lit) * 0.35f);
+		}
+		case EBark::Oak:
+		case EBark::Willow:
+		default:
+		{
+			// Rugged ridges split by long furrows, with moss on the shaded side low down.
+			const float Ridge = Noise2(Around / C.T(9.f), Along / C.T(70.f), 0, Seed);
+			const float Furrow = 1.f - SmoothStep(0.f, 0.07f, std::abs(Ridge - 0.5f));
+			const float Grain = Signed(Noise2(Around / C.T(3.f), Along / C.T(14.f), 0, Seed ^ 0x41u));
+			const FRGB Col = SampleTones(Bark == EBark::Willow ? WillowBark : OakBark, Lit + 0.1f * Grain + 0.12f * Signed(Ridge) - 0.4f * Furrow);
+			const float Moss = SmoothStep(0.1f, 0.7f, Across) * (1.f - SmoothStep(-700.f, -200.f, Z)) * SmoothStep(0.45f, 0.6f, Noise2(Around / C.T(14.f), Along / C.T(30.f), 0, Seed ^ 0x42u));
+			return Mix(Col, Mix(FRGB{0.2f, 0.32f, 0.1f}, FRGB{0.36f, 0.5f, 0.16f}, Lit), Moss * 0.85f);
+		}
+		}
+	}
+
+	/** Paints a tapered branch along a polyline, shaded as a lit cylinder, with bark that follows the wood. DarkBase is in texels. */
+	void PaintLimb(FCanvas& C, const std::vector<FLimbNode>& Nodes, EBark Bark, float DarkBase, uint32_t Seed)
+	{
+		if (Nodes.size() < 2)
+		{
+			return;
+		}
+		const size_t Segments = Nodes.size() - 1;
+		std::vector<float> Start(Nodes.size(), 0.f);
+		float X0 = Nodes[0].X;
+		float X1 = Nodes[0].X;
+		float Y0 = Nodes[0].Y;
+		float Y1 = Nodes[0].Y;
+		for (size_t I = 0; I < Nodes.size(); ++I)
+		{
+			const FLimbNode& Node = Nodes[I];
+			X0 = std::min(X0, Node.X - Node.R - 1.f);
+			X1 = std::max(X1, Node.X + Node.R + 1.f);
+			Y0 = std::min(Y0, Node.Y - Node.R - 1.f);
+			Y1 = std::max(Y1, Node.Y + Node.R + 1.f);
+			if (I > 0)
+			{
+				const float DX = Node.X - Nodes[I - 1].X;
+				const float DY = Node.Y - Nodes[I - 1].Y;
+				Start[I] = Start[I - 1] + std::sqrt(DX * DX + DY * DY);
+			}
+		}
+
+		ForBox(C, X0, Y0, X1, Y1, [&](int32_t X, int32_t Y, float SX, float SY)
+		{
+			float Best = 1e9f;
+			size_t BestSegment = 0;
+			float BestT = 0.f;
+			float BestR = 1.f;
+			float AxisX = 0.f;
+			float AxisY = 0.f;
+			for (size_t I = 0; I < Segments; ++I)
+			{
+				const FLimbNode& A = Nodes[I];
+				const FLimbNode& B = Nodes[I + 1];
+				const float VX = B.X - A.X;
+				const float VY = B.Y - A.Y;
+				const float T = Clamp01(((SX - A.X) * VX + (SY - A.Y) * VY) / std::max(VX * VX + VY * VY, 1e-4f));
+				const float PX = A.X + VX * T;
+				const float PY = A.Y + VY * T;
+				const float Rad = Lerp(A.R, B.R, T);
+				const float Dist = std::sqrt((SX - PX) * (SX - PX) + (SY - PY) * (SY - PY)) - Rad;
+				if (Dist < Best)
+				{
+					Best = Dist;
+					BestSegment = I;
+					BestT = T;
+					BestR = Rad;
+					AxisX = PX;
+					AxisY = PY;
+				}
+			}
+			const float Cov = Clamp01(0.5f - Best) * std::min(1.f, BestR * 2.f);
+			if (Cov <= 0.f)
+			{
+				return;
+			}
+			const FLimbNode& From = Nodes[BestSegment];
+			const FLimbNode& To = Nodes[BestSegment + 1];
+			const float SegmentLength = std::sqrt(std::max((To.X - From.X) * (To.X - From.X) + (To.Y - From.Y) * (To.Y - From.Y), 1e-4f));
+			const float DirX = (To.X - From.X) / SegmentLength;
+			const float DirY = (To.Y - From.Y) / SegmentLength;
+			const float Radius = std::max(BestR, 0.5f);
+			const float OX = (SX - AxisX) / Radius;
+			const float OY = (SY - AxisY) / Radius;
+			const float Across = std::max(-1.f, std::min(1.f, OX * -DirY + OY * DirX));
+			const float Len2 = OX * OX + OY * OY;
+			const float NormScale = Len2 > 1.f ? 1.f / std::sqrt(Len2) : 1.f;
+			const float NX = OX * NormScale;
+			const float NY = OY * NormScale;
+			const float NZ = std::sqrt(std::max(0.f, 1.f - NX * NX - NY * NY));
+			const float Diffuse = NX * TreeLightX + NY * TreeLightY + NZ * TreeLightZ;
+			const float Around = std::asin(Across) * Radius;
+			const float Along = Start[BestSegment] + BestT * SegmentLength;
+			C.Blend(X, Y, BarkColor(C, Bark, Around, Along, Across, 0.4f + 0.5f * Diffuse, C.ZOf(SY), DarkBase, Seed), Cov);
+		});
+	}
+
+	/** A point part way along a branch (T from 0 at its base to 1 at its tip). */
+	FLimbNode LimbPoint(const std::vector<FLimbNode>& Nodes, float T)
+	{
+		const float F = Clamp01(T) * static_cast<float>(Nodes.size() - 1);
+		const size_t I = std::min(static_cast<size_t>(F), Nodes.size() - 2);
+		const float Frac = F - static_cast<float>(I);
+		const FLimbNode& A = Nodes[I];
+		const FLimbNode& B = Nodes[I + 1];
+		return FLimbNode{Lerp(A.X, B.X, Frac), Lerp(A.Y, B.Y, Frac), Lerp(A.R, B.R, Frac)};
+	}
+
+	/** A branch curving from A through control point K to B (texels), its radius tapering from RA to RB, a little crooked. */
+	std::vector<FLimbNode> CurvedLimb(FRng& Rng, float AX, float AY, float KX, float KY, float BX, float BY, float RA, float RB, float Wobble, int32_t Steps)
+	{
+		std::vector<FLimbNode> Nodes;
+		for (int32_t I = 0; I <= Steps; ++I)
+		{
+			const float T = static_cast<float>(I) / static_cast<float>(Steps);
+			const float U = 1.f - T;
+			float X = U * U * AX + 2.f * U * T * KX + T * T * BX;
+			float Y = U * U * AY + 2.f * U * T * KY + T * T * BY;
+			if (I > 0 && I < Steps)
+			{
+				X += Rng.Range(-1.f, 1.f) * Wobble;
+				Y += Rng.Range(-1.f, 1.f) * Wobble;
+			}
+			Nodes.push_back(FLimbNode{X, Y, RA * std::pow(RB / RA, T)});
+		}
+		return Nodes;
+	}
+
+	/** A trunk rising from its base to its top (texels) with a gentle S-bend, flared at the foot. */
+	std::vector<FLimbNode> TrunkPath(FRng& Rng, float BaseX, float BaseY, float TopX, float TopY, float BaseR, float TopR, float Bend, int32_t Steps = 12)
+	{
+		const float Phase = Rng.Range(0.f, Tau);
+		std::vector<FLimbNode> Nodes;
+		for (int32_t I = 0; I <= Steps; ++I)
+		{
+			const float T = static_cast<float>(I) / static_cast<float>(Steps);
+			const float X = Lerp(BaseX, TopX, T) + Bend * std::sin(T * 3.1f + Phase) * std::sin(T * Tau * 0.5f);
+			Nodes.push_back(FLimbNode{X, Lerp(BaseY, TopY, T), Lerp(BaseR, TopR, std::sqrt(T))});
+		}
+		return Nodes;
+	}
+
+	/** Elliptical crown of a broadleaf tree, in texels. */
+	struct FCrown
+	{
+		float X, Y, RX, RY;
+	};
+
+	/** Front clumps cover the whole crown, the ones near the rim behind the inner ones; darker back clumps fill its core. */
+	void ScatterCrown(FRng& Rng, const FCrown& Crown, float MinR, float MaxR, int32_t Count, std::vector<FLeafClump>& Back, std::vector<FLeafClump>& Front)
+	{
+		const int32_t BackCount = std::max(3, Count / 3);
+		for (int32_t I = 0; I < BackCount; ++I)
+		{
+			const float Angle = Rng.Range(0.f, Tau);
+			const float Dist = std::sqrt(Rng.F()) * 0.7f;
+			const float R = MaxR * Rng.Range(0.95f, 1.3f);
+			Back.push_back(FLeafClump{Crown.X + std::cos(Angle) * Dist * std::max(0.f, Crown.RX - R * 0.5f), Crown.Y + std::sin(Angle) * Dist * std::max(0.f, Crown.RY - R * 0.5f), R, 1.f, Rng.Range(0.66f, 0.78f)});
+		}
+		std::vector<std::pair<float, FLeafClump>> Items;
+		for (int32_t I = 0; I < Count; ++I)
+		{
+			const float Angle = Rng.Range(0.f, Tau);
+			const float Dist = std::pow(Rng.F(), 0.4f);
+			const float R = Rng.Range(MinR, MaxR) * (1.f - 0.2f * Dist);
+			const float PX = Crown.X + std::cos(Angle) * Dist * std::max(0.f, Crown.RX - R * 0.7f);
+			const float PY = Crown.Y + std::sin(Angle) * Dist * std::max(0.f, Crown.RY - R * 0.7f);
+			// Rim clumps go further back, so the crown bulges towards the viewer.
+			Items.emplace_back(Dist + Rng.Range(-0.15f, 0.15f), FLeafClump{PX, PY, R, 1.f, Rng.Range(0.9f, 1.06f)});
+		}
+		AppendBackToFront(Items, Front);
+	}
+
+	/**
+	 * Limbs from the top of a trunk into its crown: a leader carrying on into the middle, then limbs fanning out
+	 * across the upper half, each with a couple of side branches. Spread 0 sends them up first, 1 out first.
+	 */
+	void PaintCrownLimbs(FCanvas& C, FRng& Rng, float ForkX, float ForkY, float ForkR, const FCrown& Crown, int32_t Limbs, float Spread, EBark Bark, uint32_t Seed)
+	{
+		const std::vector<FLimbNode> Leader = CurvedLimb(Rng, ForkX, ForkY + ForkR * 0.5f, Lerp(ForkX, Crown.X, 0.3f), Lerp(ForkY, Crown.Y, 0.6f), Crown.X + Rng.Range(-0.15f, 0.15f) * Crown.RX, Crown.Y - Crown.RY * 0.35f, ForkR * 0.8f, ForkR * 0.2f, ForkR * 0.1f, 10);
+		PaintLimb(C, Leader, Bark, 0.f, Seed);
+		for (int32_t I = 0; I < Limbs; ++I)
+		{
+			const float Fraction = (static_cast<float>(I) + Rng.Range(0.25f, 0.75f)) / static_cast<float>(Limbs);
+			const float Angle = Lerp(-0.47f, -0.03f, Fraction) * Tau;
+			const float EndX = Crown.X + std::cos(Angle) * Crown.RX * Rng.Range(0.55f, 0.82f);
+			const float EndY = Crown.Y + std::sin(Angle) * Crown.RY * Rng.Range(0.4f, 0.75f);
+			const FLimbNode From = LimbPoint(Leader, Rng.Range(0.f, 0.12f));
+			const float KX = Lerp(From.X, EndX, 0.2f + 0.45f * Spread);
+			const float KY = Lerp(From.Y, EndY, 0.75f - 0.45f * Spread);
+			const float Radius = std::min(From.R * 0.8f, ForkR * Rng.Range(0.4f, 0.58f));
+			const std::vector<FLimbNode> Limb = CurvedLimb(Rng, From.X, From.Y, KX, KY, EndX, EndY, Radius, Radius * 0.16f, Radius * 0.22f, 10);
+			PaintLimb(C, Limb, Bark, 0.f, Seed + 17u * static_cast<uint32_t>(I + 1));
+			const int32_t Sides = Rng.IRange(2, 3);
+			for (int32_t J = 0; J < Sides; ++J)
+			{
+				const FLimbNode Fork = LimbPoint(Limb, Rng.Range(0.35f, 0.8f));
+				const float BranchAngle = Angle + Rng.Range(-0.9f, 0.9f);
+				const float Length = Crown.RX * Rng.Range(0.22f, 0.4f);
+				const float TipX = Fork.X + std::cos(BranchAngle) * Length;
+				const float TipY = Fork.Y + std::sin(BranchAngle) * Length * 0.7f;
+				const std::vector<FLimbNode> Branch = CurvedLimb(Rng, Fork.X, Fork.Y, Lerp(Fork.X, TipX, 0.5f), Lerp(Fork.Y, TipY, 0.5f) - Length * 0.08f, TipX, TipY, Fork.R * 0.6f, Fork.R * 0.12f, Fork.R * 0.3f, 6);
+				PaintLimb(C, Branch, Bark, 0.f, Seed + 101u * static_cast<uint32_t>(I + 1) + static_cast<uint32_t>(J));
+			}
+		}
+	}
+
+	/** A fern: arching fronds fanning out of its base (texels). */
+	void PaintFern(FCanvas& C, FRng& Rng, float X, float Y, float Size, float Light)
+	{
+		const FRGB Dark{0.11f, 0.27f, 0.08f};
+		const FRGB Mid{0.24f, 0.46f, 0.13f};
+		const FRGB Bright{0.45f, 0.65f, 0.22f};
+		const int32_t Fronds = Rng.IRange(7, 10);
+		for (int32_t Frond = 0; Frond < Fronds; ++Frond)
+		{
+			const float Angle = Lerp(-2.7f, -0.45f, (static_cast<float>(Frond) + Rng.Range(0.2f, 0.8f)) / static_cast<float>(Fronds));
+			const float Len = Size * Rng.Range(0.75f, 1.f) * (0.75f - 0.25f * std::sin(Angle));
+			const float TipX = X + std::cos(Angle) * Len;
+			const float TipY = Y + std::sin(Angle) * Len * 0.75f + Len * 0.25f;
+			const float KX = X + std::cos(Angle) * Len * 0.55f;
+			const float KY = Y + std::sin(Angle) * Len * 0.95f;
+			// Fronds leaning left face the sun.
+			const float Facing = Clamp01(0.5f - 0.5f * std::cos(Angle));
+			const FRGB Upper = Mul(Mix(Mid, Bright, 0.3f + 0.6f * Facing), Light);
+			const FRGB Lower = Mul(Mix(Dark, Mid, 0.3f + 0.5f * Facing), Light);
+			const int32_t Steps = 16;
+			float PrevX = X;
+			float PrevY = Y;
+			for (int32_t Step = 1; Step <= Steps; ++Step)
+			{
+				const float T = static_cast<float>(Step) / static_cast<float>(Steps);
+				const float U = 1.f - T;
+				const float PX = U * U * X + 2.f * U * T * KX + T * T * TipX;
+				const float PY = U * U * Y + 2.f * U * T * KY + T * T * TipY;
+				const float Stem = std::max(0.4f, Size * 0.012f * (1.2f - T));
+				FillCapsule(C, PrevX, PrevY, PX, PY, Stem, Stem, Lower);
+				if (T > 0.12f)
+				{
+					const float DX = PX - PrevX;
+					const float DY = PY - PrevY;
+					const float DLen = std::max(std::sqrt(DX * DX + DY * DY), 1e-3f);
+					const float NX = -DY / DLen;
+					const float NY = DX / DLen;
+					const float Leaflet = Size * 0.16f * std::pow(1.f - T, 0.7f) * SmoothStep(0.1f, 0.3f, T) + Size * 0.015f;
+					for (float Side : {-1.f, 1.f})
+					{
+						const float LX = PX + (NX * Side * 0.8f + DX / DLen * 0.6f) * Leaflet;
+						const float LY = PY + (NY * Side * 0.8f + DY / DLen * 0.6f) * Leaflet + Leaflet * 0.25f;
+						FillCapsule(C, PX, PY, LX, LY, Leaflet * 0.22f, Leaflet * 0.06f, NY * Side < 0.f ? Upper : Lower);
+					}
+				}
+				PrevX = PX;
+				PrevY = PY;
+			}
+		}
+	}
+
+	/** Shrub, ferns, tall grass and a few wildflowers around the foot of a tree (plane units). */
+	void PaintUndergrowth(FCanvas& C, FRng& Rng, float X0, float HalfWidth, uint32_t Seed)
+	{
+		const float Side = Rng.Chance(0.5f) ? -1.f : 1.f;
+		std::vector<FLeafClump> Shrub;
+		const float ShrubX = X0 + Side * HalfWidth * Rng.Range(0.3f, 0.65f);
+		for (int32_t I = 0; I < 9; ++I)
+		{
+			Shrub.push_back(FLeafClump{C.T(ShrubX + Rng.Range(-170.f, 170.f)), C.YOf(Rng.Range(-960.f, -780.f)), C.T(Rng.Range(60.f, 105.f)), Rng.Range(0.75f, 0.95f), Rng.Range(0.88f, 1.05f)});
+		}
+		std::sort(Shrub.begin(), Shrub.end(), [](const FLeafClump& A, const FLeafClump& B) { return A.Y < B.Y; });
+		PaintFoliage(C, Shrub, FFoliageStyle{&ShrubLeaves, 17.f, 0.26f, 0.45f}, C.YOf(-720.f), C.YOf(-1000.f), Seed ^ 0x61u);
+
+		for (int32_t I = 0; I < 2; ++I)
+		{
+			PaintFern(C, Rng, C.T(X0 - Side * HalfWidth * Rng.Range(0.25f, 0.8f)), C.YOf(Rng.Range(-1040.f, -960.f)), C.T(Rng.Range(230.f, 320.f)), Rng.Range(0.88f, 1.05f));
+		}
+
+		const FRGB GrassTones[] = {FRGB{0.3f, 0.55f, 0.15f}, FRGB{0.42f, 0.66f, 0.2f}, FRGB{0.22f, 0.43f, 0.12f}, FRGB{0.55f, 0.72f, 0.28f}};
+		for (int32_t Tuft = 0; Tuft < 8; ++Tuft)
+		{
+			const float GX = C.T(X0 + Rng.Range(-1.f, 1.f) * HalfWidth);
+			const float GY = C.YOf(Rng.Range(-1060.f, -960.f));
+			const int32_t Blades = Rng.IRange(10, 18);
+			for (int32_t Blade = 0; Blade < Blades; ++Blade)
+			{
+				const float Offset = Rng.Range(-1.f, 1.f);
+				const float Len = C.T(Rng.Range(110.f, 230.f)) * (1.f - 0.35f * std::abs(Offset));
+				DrawBlade(C, GX + Offset * C.T(45.f), GY, Len, (Offset * 0.5f + Rng.Range(-0.3f, 0.3f)) * Len, C.T(Rng.Range(4.f, 6.5f)), GrassTones[Rng.IRange(0, 3)]);
+			}
+		}
+
+		for (int32_t I = 0; I < 7; ++I)
+		{
+			const float FX = C.T(X0 + Rng.Range(-1.f, 1.f) * HalfWidth);
+			DrawFlower(C, Rng, Rng.Chance(0.5f) ? EFlower::Daisy : EFlower::Poppy, FX, C.YOf(Rng.Range(-900.f, -760.f)), C.T(Rng.Range(11.f, 16.f)));
+		}
+	}
+
+	/** A spreading oak: massive furrowed trunk, wide limbs and a broad, dense crown reaching out of the top of the view. */
+	void PaintOak(FCanvas& C, FRng& Rng, float X0, uint32_t Seed)
+	{
+		const float S = Rng.Range(0.92f, 1.08f);
+		const float ForkX = X0 + Rng.Range(-50.f, 50.f);
+		const float ForkZ = Rng.Range(120.f, 200.f);
+		const FCrown Crown{C.T(ForkX + Rng.Range(-60.f, 60.f)), C.YOf(ForkZ + 600.f * S), C.T(860.f * S), C.T(500.f * S)};
+		std::vector<FLeafClump> Back;
+		std::vector<FLeafClump> Front;
+		ScatterCrown(Rng, Crown, C.T(120.f * S), C.T(210.f * S), 40, Back, Front);
+		const FFoliageStyle Style{&OakLeaves, 26.f, 0.2f, 0.35f};
+		const float ShadeTop = Crown.Y - Crown.RY;
+		const float ShadeBottom = Crown.Y + Crown.RY;
+
+		PaintFoliage(C, Back, Style, ShadeTop, ShadeBottom, Seed ^ 0xA1u);
+		const float TrunkR = C.T(115.f * S);
+		PaintLimb(C, TrunkPath(Rng, C.T(X0), C.YOf(TreeBaseZ), C.T(ForkX), C.YOf(ForkZ), TrunkR * 1.25f, TrunkR * 0.78f, C.T(30.f)), EBark::Oak, 0.f, Seed ^ 0xA2u);
+		PaintCrownLimbs(C, Rng, C.T(ForkX), C.YOf(ForkZ), TrunkR * 0.78f, Crown, 6, 1.f, EBark::Oak, Seed ^ 0xA3u);
+		PaintFoliage(C, Front, Style, ShadeTop, ShadeBottom, Seed ^ 0xA4u);
+	}
+
+	/** A young fir: tiers of drooping needle pads narrowing to a spire. Plane units. */
+	void PaintYoungFir(FCanvas& C, FRng& Rng, float X, float Height, uint32_t Seed)
+	{
+		const float TopZ = TreeBaseZ + Height;
+		const float CenterX = C.T(X);
+		PaintLimb(C, TrunkPath(Rng, CenterX, C.YOf(TreeBaseZ), CenterX, C.YOf(TopZ - Height * 0.3f), C.T(26.f), C.T(10.f), 0.f), EBark::Oak, 0.f, Seed);
+
+		std::vector<FLeafClump> Clumps;
+		const int32_t Tiers = 16;
+		for (int32_t Index = 0; Index < Tiers; Index += 2)
+		{
+			const float T = static_cast<float>(Index) / static_cast<float>(Tiers - 1);
+			const float Half = Lerp(30.f, 360.f, std::pow(T, 0.85f));
+			Clumps.push_back(FLeafClump{CenterX, C.YOf(TopZ - 40.f - T * Height * 0.92f) + C.T(20.f), C.T(Half * 0.75f), 0.6f, 0.62f});
+		}
+		std::vector<std::pair<float, FLeafClump>> Tier;
+		// Bottom tiers first: each tier hides the top of the one below it.
+		for (int32_t Index = Tiers - 1; Index >= 0; --Index)
+		{
+			const float T = static_cast<float>(Index) / static_cast<float>(Tiers - 1);
+			const float TierZ = TopZ - 40.f - T * Height * 0.92f;
+			const float Half = Lerp(30.f, 360.f, std::pow(T, 0.85f));
+			const int32_t Count = 3 + static_cast<int32_t>(Half / 45.f);
+			for (int32_t J = 0; J < Count; ++J)
+			{
+				const float U = Lerp(-1.f, 1.f, (static_cast<float>(J) + 0.5f) / static_cast<float>(Count)) + Rng.Range(-0.1f, 0.1f);
+				// Branch tips droop.
+				Tier.emplace_back(std::abs(U), FLeafClump{CenterX + C.T(U * Half), C.YOf(TierZ) + C.T(40.f * U * U), C.T(Lerp(42.f, 85.f, T) * Rng.Range(0.9f, 1.1f)), 0.42f, Rng.Range(0.9f, 1.05f)});
+			}
+			AppendBackToFront(Tier, Clumps);
+		}
+		Clumps.push_back(FLeafClump{CenterX, C.YOf(TopZ - 40.f), C.T(28.f), 2.2f, 1.f});
+		PaintFoliage(C, Clumps, FFoliageStyle{&FirNeedles, 11.f, 0.3f, 0.6f}, C.YOf(TopZ), C.YOf(TreeBaseZ + 100.f), Seed ^ 0x3u);
+	}
+
+	/** Three slender white birches leaning apart, with airy foliage on drooping twigs, and a young fir at their side. */
+	void PaintBirches(FCanvas& C, FRng& Rng, float X0, uint32_t Seed)
+	{
+		const float StemOffsets[] = {-330.f, -190.f, -40.f};
+		const float StemLeans[] = {-0.085f, 0.01f, 0.075f};
+		const float TopZ = 1450.f;
+		std::vector<std::vector<FLimbNode>> Stems;
+		std::vector<std::vector<FLimbNode>> Twigs;
+		std::vector<FLeafClump> Back;
+		std::vector<FLeafClump> Front;
+		for (int32_t I = 0; I < 3; ++I)
+		{
+			const float BaseX = X0 + StemOffsets[I] + Rng.Range(-25.f, 25.f);
+			const float Lean = StemLeans[I] + Rng.Range(-0.015f, 0.015f);
+			const float TopX = BaseX + Lean * (TopZ - TreeBaseZ);
+			const float Radius = Rng.Range(30.f, 40.f);
+			Stems.push_back(TrunkPath(Rng, C.T(BaseX), C.YOf(TreeBaseZ), C.T(TopX), C.YOf(TopZ), C.T(Radius), C.T(Radius * 0.28f), C.T(28.f)));
+			for (int32_t K = 0; K < 38; ++K)
+			{
+				const float Z = Rng.Range(280.f, 1450.f);
+				const FLimbNode OnStem = LimbPoint(Stems.back(), (Z - TreeBaseZ) / (TopZ - TreeBaseZ));
+				const float Side = Rng.Chance(0.5f + Lean * 3.f) ? 1.f : -1.f;
+				const float Reach = C.T(Rng.Range(50.f, 240.f) * (1.f - 0.45f * SmoothStep(900.f, 1450.f, Z)));
+				const float CX = OnStem.X + Side * Reach;
+				const float CY = OnStem.Y + C.T(Rng.Range(40.f, 140.f));
+				FLeafClump Clump{CX, CY, C.T(Rng.Range(30.f, 54.f)), Rng.Range(1.1f, 1.6f), Rng.Range(0.9f, 1.06f)};
+				if (Rng.Chance(0.3f))
+				{
+					Clump.Light *= 0.75f;
+					Back.push_back(Clump);
+				}
+				else
+				{
+					Front.push_back(Clump);
+				}
+				Twigs.push_back(CurvedLimb(Rng, OnStem.X, OnStem.Y, Lerp(OnStem.X, CX, 0.55f), OnStem.Y - C.T(15.f), CX, CY, C.T(7.f), C.T(2.f), C.T(3.f), 6));
+			}
+		}
+		const FFoliageStyle Style{&BirchLeaves, 15.f, 0.36f, 0.65f};
+		PaintFoliage(C, Back, Style, C.YOf(TopZ), C.YOf(300.f), Seed ^ 0xB1u);
+		for (size_t I = 0; I < Stems.size(); ++I)
+		{
+			PaintLimb(C, Stems[I], EBark::Birch, C.T(420.f), Seed + 13u * static_cast<uint32_t>(I));
+		}
+		for (size_t I = 0; I < Twigs.size(); ++I)
+		{
+			PaintLimb(C, Twigs[I], EBark::Cherry, 0.f, Seed + 7u * static_cast<uint32_t>(I));
+		}
+		PaintFoliage(C, Front, Style, C.YOf(TopZ), C.YOf(300.f), Seed ^ 0xB2u);
+		PaintYoungFir(C, Rng, X0 + 380.f + Rng.Range(-40.f, 40.f), Rng.Range(1000.f, 1150.f), Seed ^ 0xB5u);
+	}
+
+	/** One hanging willow wand (texels): it arches out of the crown, then falls, thick with narrow leaves. */
+	void PaintWillowStrand(FCanvas& C, FRng& Rng, float X, float Y, float Out, float Len, float Sway, float Light)
+	{
+		const float KX = X + Out * 0.85f;
+		const float KY = Y - C.T(70.f);
+		const float EndX = X + Out + Sway;
+		const float EndY = Y + Len;
+		const int32_t Steps = std::max(4, static_cast<int32_t>((Len + std::abs(Out)) / C.T(7.f)));
+		const FRGB Twig = Mul(FRGB{0.35f, 0.33f, 0.16f}, Light);
+		float PrevX = X;
+		float PrevY = Y;
+		for (int32_t I = 1; I <= Steps; ++I)
+		{
+			const float T = static_cast<float>(I) / static_cast<float>(Steps);
+			const float U = 1.f - T;
+			const float PX = U * U * X + 2.f * U * T * KX + T * T * EndX;
+			const float PY = U * U * Y + 2.f * U * T * KY + T * T * EndY;
+			FillCapsule(C, PrevX, PrevY, PX, PY, C.T(1.2f), C.T(1.2f), Twig, 0.7f);
+			const float Heading = std::atan2(PY - PrevY, PX - PrevX);
+			const float LeafLen = C.T(Lerp(24.f, 13.f, T)) * Rng.Range(0.85f, 1.15f);
+			for (float Side : {-1.f, 1.f})
+			{
+				const float Angle = Heading + Side * Rng.Range(0.3f, 0.7f);
+				// The tips hang out of the crown's shade; leaves on the left of the wand catch the sun.
+				const float Tone = (0.42f + 0.22f * T + 0.07f * Side) * Light + Rng.Range(-0.1f, 0.1f);
+				FillCapsule(C, PX, PY, PX + std::cos(Angle) * LeafLen, PY + std::sin(Angle) * LeafLen, LeafLen * 0.28f, LeafLen * 0.07f, SampleTones(WillowLeaves, Tone));
+			}
+			PrevX = PX;
+			PrevY = PY;
+		}
+	}
+
+	/** A weeping willow: short stout trunk, domed crown and a curtain of hanging wands. */
+	void PaintWillow(FCanvas& C, FRng& Rng, float X0, uint32_t Seed)
+	{
+		const float S = Rng.Range(0.92f, 1.06f);
+		const float ForkX = X0 + Rng.Range(-40.f, 40.f);
+		const float ForkZ = Rng.Range(-160.f, -60.f);
+		const FCrown Crown{C.T(X0 + Rng.Range(-40.f, 40.f)), C.YOf(880.f), C.T(680.f * S), C.T(330.f * S)};
+		std::vector<FLeafClump> Back;
+		std::vector<FLeafClump> Front;
+		ScatterCrown(Rng, Crown, C.T(95.f * S), C.T(150.f * S), 30, Back, Front);
+		const FFoliageStyle Style{&WillowLeaves, 17.f, 0.25f, 0.45f};
+		const float ShadeTop = Crown.Y - Crown.RY;
+		const float ShadeBottom = Crown.Y + Crown.RY;
+
+		struct FStrand
+		{
+			float X, Y, Out, Len, Sway, Light;
+		};
+		std::vector<FStrand> BackStrands;
+		std::vector<FStrand> FrontStrands;
+		for (int32_t I = 0; I < 140; ++I)
+		{
+			const float U = Rng.Range(-1.f, 1.f);
+			const float X = Crown.X + U * Crown.RX * 0.85f;
+			// Wands start anywhere from the top of the crown to a little below its middle.
+			const float Y = Crown.Y - Crown.RY * std::sqrt(std::max(0.f, 1.f - U * U)) * Rng.Range(-0.25f, 0.75f);
+			const float Len = C.T(Rng.Range(650.f, 1250.f) * (1.f - 0.3f * std::abs(U)));
+			const bool bFront = Rng.Chance(0.55f);
+			const float Light = (bFront ? Rng.Range(0.92f, 1.08f) : Rng.Range(0.68f, 0.82f)) * (1.f - 0.12f * U);
+			(bFront ? FrontStrands : BackStrands).push_back(FStrand{X, Y, U * C.T(Rng.Range(150.f, 300.f)), Len, C.T(Rng.Range(-15.f, 45.f)), Light});
+		}
+		auto PaintStrands = [&C, &Rng](const std::vector<FStrand>& Strands)
+		{
+			for (const FStrand& Strand : Strands)
+			{
+				PaintWillowStrand(C, Rng, Strand.X, Strand.Y, Strand.Out, Strand.Len, Strand.Sway, Strand.Light);
+			}
+		};
+
+		PaintFoliage(C, Back, Style, ShadeTop, ShadeBottom, Seed ^ 0xC1u);
+		PaintStrands(BackStrands);
+		const float TrunkR = C.T(120.f * S);
+		PaintLimb(C, TrunkPath(Rng, C.T(X0), C.YOf(TreeBaseZ), C.T(ForkX), C.YOf(ForkZ), TrunkR * 1.2f, TrunkR * 0.8f, C.T(45.f)), EBark::Willow, 0.f, Seed ^ 0xC2u);
+		PaintCrownLimbs(C, Rng, C.T(ForkX), C.YOf(ForkZ), TrunkR * 0.8f, Crown, 4, 0.3f, EBark::Willow, Seed ^ 0xC3u);
+		PaintFoliage(C, Front, Style, ShadeTop, ShadeBottom, Seed ^ 0xC4u);
+		PaintStrands(FrontStrands);
+	}
+
+	/** A pair of Lombardy poplars: tall narrow columns of foliage rising out of the top of the view. */
+	void PaintPoplars(FCanvas& C, FRng& Rng, float X0, uint32_t Seed)
+	{
+		const FFoliageStyle Style{&PoplarLeaves, 15.f, 0.26f, 0.45f};
+		for (int32_t Tree = 0; Tree < 2; ++Tree)
+		{
+			const float CenterX = X0 + (Tree == 0 ? -160.f : 150.f) + Rng.Range(-25.f, 25.f);
+			const float BottomZ = Rng.Range(-380.f, -230.f);
+			const float TopZ = 1550.f;
+			const float HalfW = Rng.Range(150.f, 180.f);
+			const uint32_t TreeSeed = Seed + 59u * static_cast<uint32_t>(Tree);
+			PaintLimb(C, TrunkPath(Rng, C.T(CenterX), C.YOf(TreeBaseZ), C.T(CenterX + Rng.Range(-15.f, 15.f)), C.YOf(BottomZ + 400.f), C.T(50.f), C.T(26.f), C.T(12.f)), EBark::Willow, 0.f, TreeSeed);
+
+			std::vector<FLeafClump> Back;
+			std::vector<FLeafClump> Front;
+			std::vector<std::pair<float, FLeafClump>> Items;
+			for (float Z = BottomZ + 60.f; Z < TopZ; Z += 55.f)
+			{
+				const float H = (Z - BottomZ) / (TopZ - BottomZ);
+				// Widest a third of the way up, tapering to a point.
+				const float Width = HalfW * std::pow(std::sin(std::min(1.f, H / 0.28f) * Tau * 0.25f), 0.6f) * (1.f - 0.7f * SmoothStep(0.28f, 1.f, H));
+				Back.push_back(FLeafClump{C.T(CenterX), C.YOf(Z), C.T(std::max(40.f, Width * 0.85f)), 1.2f, 0.72f});
+				for (int32_t K = 0; K < 3; ++K)
+				{
+					const float U = Rng.Range(-1.f, 1.f);
+					const float R = Rng.Range(52.f, 82.f) * (0.55f + 0.45f * Width / HalfW);
+					Items.emplace_back(std::abs(U), FLeafClump{C.T(CenterX + U * std::max(0.f, Width - R * 0.5f)), C.YOf(Z + Rng.Range(-20.f, 20.f)), C.T(R), 1.35f, Rng.Range(0.88f, 1.05f)});
+				}
+			}
+			AppendBackToFront(Items, Front);
+			PaintFoliage(C, Back, Style, C.YOf(TopZ), C.YOf(BottomZ), TreeSeed ^ 0xD1u);
+			PaintFoliage(C, Front, Style, C.YOf(TopZ), C.YOf(BottomZ), TreeSeed ^ 0xD2u);
+		}
+	}
+
+	/** A cherry tree in full blossom, petals drifting down from it on the breeze. */
+	void PaintCherry(FCanvas& C, FRng& Rng, float X0, uint32_t Seed)
+	{
+		const float S = Rng.Range(0.9f, 1.05f);
+		const float ForkX = X0 + Rng.Range(-60.f, 60.f);
+		const float ForkZ = Rng.Range(40.f, 140.f);
+		const FCrown Crown{C.T(X0 + Rng.Range(-30.f, 60.f)), C.YOf(560.f), C.T(620.f * S), C.T(340.f * S)};
+		std::vector<FLeafClump> Leaves;
+		std::vector<FLeafClump> Blossoms;
+		ScatterCrown(Rng, Crown, C.T(80.f * S), C.T(130.f * S), 30, Leaves, Blossoms);
+		// Young leaves peeking out between the flowers.
+		for (size_t I = 0; I < Blossoms.size(); I += 5)
+		{
+			FLeafClump Green = Blossoms[I];
+			Green.R *= 0.8f;
+			Leaves.push_back(Green);
+		}
+		const float ShadeTop = Crown.Y - Crown.RY;
+		const float ShadeBottom = Crown.Y + Crown.RY;
+
+		PaintFoliage(C, Leaves, FFoliageStyle{&CherryLeaves, 18.f, 0.25f, 0.3f}, ShadeTop, ShadeBottom, Seed ^ 0xE1u);
+		const float TrunkR = C.T(76.f * S);
+		PaintLimb(C, TrunkPath(Rng, C.T(X0), C.YOf(TreeBaseZ), C.T(ForkX), C.YOf(ForkZ), TrunkR * 1.15f, TrunkR * 0.8f, C.T(70.f)), EBark::Cherry, 0.f, Seed ^ 0xE2u);
+		PaintCrownLimbs(C, Rng, C.T(ForkX), C.YOf(ForkZ), TrunkR * 0.8f, Crown, 5, 1.f, EBark::Cherry, Seed ^ 0xE3u);
+		PaintFoliage(C, Blossoms, FFoliageStyle{&Blossom, 16.f, 0.3f, 0.6f}, ShadeTop, ShadeBottom, Seed ^ 0xE4u);
+
+		for (int32_t I = 0; I < 320; ++I)
+		{
+			const float Fall = std::pow(Rng.F(), 1.7f) * C.T(1300.f);
+			const float PX = Crown.X + Rng.Range(-1.1f, 1.1f) * Crown.RX + Fall * 0.35f;
+			const float PY = Crown.Y + Crown.RY * 0.5f + Fall;
+			const float Size = C.T(Rng.Range(4.f, 7.5f)) * 0.5f;
+			const float Angle = Rng.Range(0.f, Tau);
+			FillCapsule(C, PX - std::cos(Angle) * Size, PY - std::sin(Angle) * Size, PX + std::cos(Angle) * Size, PY + std::sin(Angle) * Size, Size * 0.9f, Size * 0.6f, Blossom.Tone[Rng.IRange(2, 4)], 0.92f);
+		}
+	}
+
+	/** A Scots pine: tall bare trunk turning orange near the top, crooked branches holding flat pads of needles. */
+	void PaintScotsPine(FCanvas& C, FRng& Rng, float X0, uint32_t Seed)
+	{
+		const float S = Rng.Range(0.95f, 1.05f);
+		const float TopZ = 1550.f;
+		const std::vector<FLimbNode> Trunk = TrunkPath(Rng, C.T(X0), C.YOf(TreeBaseZ), C.T(X0 + Rng.Range(40.f, 120.f)), C.YOf(TopZ), C.T(66.f * S), C.T(12.f), C.T(60.f), 16);
+		std::vector<std::vector<FLimbNode>> Branches;
+		std::vector<FLeafClump> Back;
+		std::vector<FLeafClump> Front;
+		const int32_t Levels = 8;
+		float Side = Rng.Chance(0.5f) ? -1.f : 1.f;
+		for (int32_t Level = 0; Level < Levels; ++Level)
+		{
+			const float BranchZ = Lerp(520.f, 1380.f, (static_cast<float>(Level) + Rng.Range(0.f, 0.6f)) / static_cast<float>(Levels));
+			const FLimbNode Start = LimbPoint(Trunk, (BranchZ - TreeBaseZ) / (TopZ - TreeBaseZ));
+			const float Length = C.T(Rng.Range(230.f, 460.f) * S * (1.f - 0.35f * static_cast<float>(Level) / static_cast<float>(Levels)));
+			const float EndX = Start.X + Side * Length;
+			const float EndY = Start.Y - C.T(Rng.Range(40.f, 160.f));
+			// Sags first, then turns up.
+			Branches.push_back(CurvedLimb(Rng, Start.X, Start.Y, Lerp(Start.X, EndX, 0.55f), Start.Y + C.T(30.f), EndX, EndY, Start.R * 0.5f, Start.R * 0.2f, C.T(6.f), 8));
+
+			// A flat pad of needles over the end of the branch, domed in the middle.
+			const float HalfW = C.T(Rng.Range(170.f, 280.f) * S);
+			const float PadX = EndX + Side * HalfW * 0.25f;
+			const bool bBehind = Rng.Chance(0.3f);
+			const float Dim = bBehind ? 0.75f : 1.f;
+			std::vector<FLeafClump>& Pad = bBehind ? Back : Front;
+			const int32_t Count = Rng.IRange(5, 7);
+			for (int32_t K = 0; K < Count; ++K)
+			{
+				const float U = Lerp(-1.f, 1.f, (static_cast<float>(K) + Rng.Range(0.2f, 0.8f)) / static_cast<float>(Count));
+				Pad.push_back(FLeafClump{PadX + U * HalfW, EndY - (1.f - U * U) * C.T(35.f) + C.T(Rng.Range(-12.f, 12.f)), C.T(Rng.Range(70.f, 110.f) * S), Rng.Range(0.45f, 0.6f), Rng.Range(0.9f, 1.05f) * Dim});
+			}
+			for (int32_t K = 0; K < 2; ++K)
+			{
+				Pad.push_back(FLeafClump{PadX + Rng.Range(-0.5f, 0.5f) * HalfW, EndY - C.T(Rng.Range(45.f, 70.f)), C.T(Rng.Range(55.f, 75.f) * S), 0.55f, Rng.Range(0.95f, 1.08f) * Dim});
+			}
+			if (Rng.Chance(0.75f))
+			{
+				Side = -Side;
+			}
+		}
+		const FLimbNode Top = LimbPoint(Trunk, 0.97f);
+		for (int32_t K = 0; K < 5; ++K)
+		{
+			Front.push_back(FLeafClump{Top.X + C.T(Rng.Range(-160.f, 160.f)), Top.Y + C.T(Rng.Range(-40.f, 60.f)), C.T(Rng.Range(60.f, 90.f)), 0.6f, Rng.Range(0.95f, 1.05f)});
+		}
+
+		const FFoliageStyle Style{&PineNeedles, 11.f, 0.32f, 0.7f};
+		PaintFoliage(C, Back, Style, C.YOf(TopZ), C.YOf(500.f), Seed ^ 0xF1u);
+		PaintLimb(C, Trunk, EBark::Pine, 0.f, Seed ^ 0xF2u);
+		for (size_t I = 0; I < Branches.size(); ++I)
+		{
+			PaintLimb(C, Branches[I], EBark::Pine, 0.f, Seed + 31u * static_cast<uint32_t>(I));
+		}
+		PaintFoliage(C, Front, Style, C.YOf(TopZ), C.YOf(500.f), Seed ^ 0xF3u);
+	}
+
+	/** Gives fully transparent texels next to painted ones their neighbours' colour, so texture filtering does not tint the outlines. */
+	void BleedEdges(FCanvas& C)
+	{
+		const int32_t Offsets[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+		for (int32_t Y = 0; Y < C.H; ++Y)
+		{
+			for (int32_t X = 0; X < C.W; ++X)
+			{
+				float* P = &C.Px[(static_cast<size_t>(Y) * C.W + X) * 4];
+				if (P[3] > 0.f)
+				{
+					continue;
+				}
+				// Only painted neighbours count, and those are never changed here, so this can work in place.
+				float Sum[3] = {0.f, 0.f, 0.f};
+				float Weight = 0.f;
+				for (const int32_t* Offset : Offsets)
+				{
+					const int32_t NX = C.Column(X + Offset[0]);
+					const int32_t NY = Y + Offset[1];
+					if (NX < 0 || NY < 0 || NY >= C.H)
+					{
+						continue;
+					}
+					const float* Q = &C.Px[(static_cast<size_t>(NY) * C.W + NX) * 4];
+					Sum[0] += Q[0] * Q[3];
+					Sum[1] += Q[1] * Q[3];
+					Sum[2] += Q[2] * Q[3];
+					Weight += Q[3];
+				}
+				if (Weight > 0.f)
+				{
+					P[0] = Sum[0] / Weight;
+					P[1] = Sum[1] / Weight;
+					P[2] = Sum[2] / Weight;
+				}
+			}
+		}
+	}
+
+	void PaintFrontTrees(FCanvas& C, uint32_t Seed)
+	{
+		enum class ETree : int32_t
+		{
+			Oak,
+			Birches,
+			Willow,
+			Poplars,
+			Cherry,
+			Pine
+		};
+		struct FGroup
+		{
+			ETree Kind;
+			/** Room the group takes, in plane units. */
+			float Width;
+		};
+		std::vector<FGroup> Groups = {{ETree::Oak, 1550.f}, {ETree::Birches, 1250.f}, {ETree::Willow, 1400.f}, {ETree::Poplars, 700.f}, {ETree::Cherry, 1000.f}, {ETree::Pine, 900.f}};
+		FRng Rng(Seed, 61);
+		for (size_t I = Groups.size() - 1; I > 0; --I)
+		{
+			std::swap(Groups[I], Groups[static_cast<size_t>(Rng.IRange(0, static_cast<int32_t>(I)))]);
+		}
+
+		// Spread the groups round the tile with uneven gaps between them.
+		const float TileUnits = static_cast<float>(C.W) / C.D;
+		float Used = 0.f;
+		float GapTotal = 0.f;
+		std::vector<float> Gaps;
+		for (const FGroup& Group : Groups)
+		{
+			Used += Group.Width;
+			Gaps.push_back(Rng.Range(0.6f, 1.4f));
+			GapTotal += Gaps.back();
+		}
+		const float Spare = std::max(0.f, TileUnits - Used);
+		float Cursor = Rng.Range(0.f, TileUnits);
+		for (size_t I = 0; I < Groups.size(); ++I)
+		{
+			const float Center = Cursor + Groups[I].Width * 0.5f;
+			const uint32_t GroupSeed = HashU(Seed + 977u * (static_cast<uint32_t>(Groups[I].Kind) + 1u));
+			FRng GroupRng(GroupSeed, 3);
+			switch (Groups[I].Kind)
+			{
+			case ETree::Oak: PaintOak(C, GroupRng, Center, GroupSeed); break;
+			case ETree::Birches: PaintBirches(C, GroupRng, Center, GroupSeed); break;
+			case ETree::Willow: PaintWillow(C, GroupRng, Center, GroupSeed); break;
+			case ETree::Poplars: PaintPoplars(C, GroupRng, Center, GroupSeed); break;
+			case ETree::Cherry: PaintCherry(C, GroupRng, Center, GroupSeed); break;
+			case ETree::Pine:
+			default: PaintScotsPine(C, GroupRng, Center, GroupSeed); break;
+			}
+			PaintUndergrowth(C, GroupRng, Center, Groups[I].Width * 0.4f, GroupSeed ^ 0x77u);
+			Cursor += Groups[I].Width + Spare * Gaps[I] / GapTotal;
+		}
+		BleedEdges(C);
+	}
+
 	void ToBGRA8(const FCanvas& C, std::vector<uint8_t>& Out)
 	{
 		Out.resize(static_cast<size_t>(C.W) * C.H * 4);
@@ -2052,6 +3023,7 @@ const char* GetLayerName(ELayer Layer)
 	case ELayer::Farmland: return "Farmland";
 	case ELayer::Meadow: return "Meadow";
 	case ELayer::Foreground: return "Foreground";
+	case ELayer::FrontTrees: return "FrontTrees";
 	default: return "Unknown";
 	}
 }
@@ -2103,11 +3075,19 @@ FLayerSpec GetLayerSpec(ELayer Layer)
 		Spec.TopZ = 400.f;
 		break;
 	case ELayer::Foreground:
-	default:
 		Spec.Width = 4096;
 		Spec.Height = 1024;
 		Spec.TexelsPerUnit = 1.f;
 		Spec.TopZ = -150.f;
+		Spec.bExtendDown = true;
+		break;
+	case ELayer::FrontTrees:
+	default:
+		// Tall enough for the crowns to leave the top of the view at 4:3, the trunks carry on below it.
+		Spec.Width = 4096;
+		Spec.Height = 1024;
+		Spec.TexelsPerUnit = 0.42f;
+		Spec.TopZ = 1250.f;
 		Spec.bExtendDown = true;
 		break;
 	}
@@ -2162,10 +3142,17 @@ void PaintLayer(ELayer Layer, uint32_t Seed, std::vector<uint8_t>& OutBGRA)
 		ToBGRA8(C, OutBGRA);
 		break;
 	}
-	default:
+	case ELayer::Foreground:
 	{
 		FCanvas C(Spec, FRGB{0.45f, 0.7f, 0.25f}, 0.f);
 		PaintForeground(C, LayerSeed);
+		ToBGRA8(C, OutBGRA);
+		break;
+	}
+	default:
+	{
+		FCanvas C(Spec, FRGB{0.25f, 0.42f, 0.14f}, 0.f);
+		PaintFrontTrees(C, LayerSeed);
 		ToBGRA8(C, OutBGRA);
 		break;
 	}
