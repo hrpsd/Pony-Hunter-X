@@ -6,6 +6,7 @@
 #include "GameFramework/GameModeBase.h"
 
 #include "HorseActor.h"
+#include "ParallaxLandscapeActor.h"
 
 #include "HuntingGameMode.generated.h"
 
@@ -27,6 +28,12 @@ public:
 	
 	UPROPERTY(EditAnywhere)
 	TSubclassOf<AHorseActor> BPHorse;
-	
+
+	/** Scrolling countryside spawned at the start of play, unless the level already has one. Clear it to play without a backdrop. */
+	UPROPERTY(EditAnywhere)
+	TSubclassOf<AParallaxLandscapeActor> LandscapeClass;
+
+	virtual void BeginPlay() override;
+
 	void LeftClick();
 };

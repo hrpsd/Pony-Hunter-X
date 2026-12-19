@@ -3,11 +3,26 @@
 #include "HuntingGameMode.h"
 
 #include "HorseActor.h"
+#include "EngineUtils.h"
 
 AHuntingGameMode::AHuntingGameMode()
 {
 	PrimaryActorTick.bCanEverTick = true;
-	
+
+	LandscapeClass = AParallaxLandscapeActor::StaticClass();
+}
+
+void AHuntingGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// The backdrop is laid out around the gameplay plane through the world origin, where the horses run.
+	if (LandscapeClass && !TActorIterator<AParallaxLandscapeActor>(GetWorld()))
+	{
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		GetWorld()->SpawnActor<AParallaxLandscapeActor>(LandscapeClass, FTransform::Identity, SpawnParams);
+	}
 }
 
 void AHuntingGameMode::Tick(float DeltaSeconds)
