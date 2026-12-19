@@ -47,10 +47,31 @@ public:
 	float xSpeed;
 	float rotationSpeed;
 	
+	/** Share of the horses that jump now and then as they walk. */
+	UPROPERTY(EditAnywhere, Category = "Jump")
+	float jumperShare = 0.4f;
+
+	/** Walking time before a jumper's first jump, and between its jumps, in seconds (min, max). */
+	UPROPERTY(EditAnywhere, Category = "Jump")
+	FVector2D jumpInterval = FVector2D(2.0f, 7.0f);
+
 	UPROPERTY(EditAnywhere)
 	TArray<UPaperFlipbook*> flipbooks;
 	
 	/** Sets the translucent sort priority of the body; the foreground layer (mane, outline) gets the next value. */
 	void SetSortPriority(int priority);
 	void Hit();
+
+private:
+	/** Whether this horse jumps now and then, and the seconds of walking left before its next jump. */
+	bool jumper = false;
+	float jumpCountdown = 0.0f;
+	bool jumping = false;
+	/** How far the horse is raised while it jumps, in sprite units, so the jump frames' hooves stay on the ground. */
+	float jumpLift = 0.0f;
+	/** The walk frame shown on the last tick, to catch the walk cycle coming round to its first frame. */
+	int32 lastWalkFrame = 0;
+
+	/** Shows the walk (looping) or jump (played once) flipbooks of this horse's race and gender, from their start. */
+	void PlayAnimation(int animation);
 };
