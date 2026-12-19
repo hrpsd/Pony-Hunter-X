@@ -1216,9 +1216,9 @@ namespace
 		};
 
 		PaintHill(Back, FRGB{0.52f, 0.66f, 0.6f}, 0.5f);
-		Woods(Back, 110, FRGB{0.32f, 0.47f, 0.42f}, FRGB{0.25f, 0.39f, 0.37f}, 0.5f);
+		Woods(Back, 55, FRGB{0.32f, 0.47f, 0.42f}, FRGB{0.25f, 0.39f, 0.37f}, 0.5f);
 		PaintHill(Front, FRGB{0.47f, 0.64f, 0.47f}, 0.34f);
-		Woods(Front, 170, FRGB{0.27f, 0.44f, 0.33f}, FRGB{0.19f, 0.35f, 0.27f}, 0.34f);
+		Woods(Front, 85, FRGB{0.27f, 0.44f, 0.33f}, FRGB{0.19f, 0.35f, 0.27f}, 0.34f);
 	}
 
 	/** Far wood: a rolling grassy slope scattered with small trees, with sunny glades, fading into haze at the crest. */
@@ -1263,7 +1263,7 @@ namespace
 				const float BaseZ = SampleProfile(Ridge, TX) - TD;
 				const float R = C.T(TreeSizeAt(BaseZ)) * Rng.Range(0.8f, 1.25f);
 				const uint32_t TreeSeed = Rng.Next();
-				X += std::max(C.T(20.f), R * Rng.Range(3.f, 9.f));
+				X += std::max(C.T(40.f), R * Rng.Range(6.f, 18.f));
 				if (BaseZ < 100.f || (Glades(TX, GroundY(TX, TD)) > 0.62f && Rng.Chance(0.75f)))
 				{
 					continue;
@@ -1380,7 +1380,7 @@ namespace
 				const float BaseZ = SampleProfile(Ridge, TX) - TD;
 				const float R = C.T(TreeSizeAt(BaseZ)) * Rng.Range(0.8f, 1.25f);
 				const uint32_t TreeSeed = Rng.Next();
-				X += R * Rng.Range(4.f, 10.f);
+				X += R * Rng.Range(8.f, 20.f);
 				if (BaseZ < HiddenBelowZ)
 				{
 					continue;
