@@ -23,6 +23,18 @@
 			]
 		},
 		{
+			"Name": "Paper2D",
+			"Enabled": true
+		},
+		{
+			"Name": "EnhancedInput",
+			"Enabled": true
+		},
+		{
+			"Name": "WindowsDeviceProfileSelector",
+			"Enabled": true
+		},
+		{
 			"Name": "N10XSourceCodeAccess",
 			"Enabled": false
 		},
