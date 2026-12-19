@@ -13,6 +13,12 @@ public class PonyHunter2 : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "ProceduralMeshComponent" });
 
+		// Reading texture source pixels, to bake the horse hit masks in the editor.
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.Add("ImageCore");
+		}
+
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 		

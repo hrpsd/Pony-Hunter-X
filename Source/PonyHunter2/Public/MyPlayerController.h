@@ -8,6 +8,8 @@
 
 #include "MyPlayerController.generated.h"
 
+class AHorseActor;
+class UHorseHitMasks;
 class UInputAction;
 class UInputMappingContext;
 
@@ -39,6 +41,14 @@ public:
 
 	void OnExitPressed();
 	
+	/**
+	 * Where each horse sprite is opaque, so shots through transparent pixels miss and reach the horse behind.
+	 * Defaults to the HorseHitMasks asset; without it, shots trace against the horses' collision instead.
+	 */
+	UPROPERTY(EditAnywhere, Category="Collision")
+	TObjectPtr<UHorseHitMasks> HitMasks;
+
+	/** Channel of the fallback trace, used only when HitMasks is not set. */
 	UPROPERTY(EditAnywhere, Category="Collision")
 	TEnumAsByte<ECollisionChannel> TraceChannelProperty = ECC_WorldDynamic;
 
@@ -46,6 +56,12 @@ public:
 	USoundBase *rifleSound;
 
 private:
+	/** The front-most live horse with an opaque pixel under the shot, testing the horses in draw order. */
+	AHorseActor* FindHorseUnderShot(const FVector& Start, const FVector& Direction) const;
+
+	/** The horse whose collision the shot's line trace hits first. */
+	AHorseActor* TraceHorseUnderShot(const FVector& Start, const FVector& Direction) const;
+
 	/** Runtime mapping of Escape to exitAction, so the key works without editing the input assets. */
 	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> ExitMappingContext;
