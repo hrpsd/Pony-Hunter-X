@@ -15,8 +15,8 @@ AHorseActor::AHorseActor()
 	
 	//scale = FMath::RandRange(0.4f, 1.0f);
 	
-	xSpeed = -100.0f;
-	
+	xSpeed = -150.0f;
+
 	bgFlipbook = CreateDefaultSubobject<UPaperFlipbookComponent>(TEXT("Background Flipbook"));
 	SetRootComponent(bgFlipbook);
 	
@@ -35,6 +35,10 @@ void AHorseActor::BeginPlay()
 		bgFlipbook->SetFlipbook(flipbooks[horseRace * 8 + horseGender * 4 + WALK * 2 + BG]);
 		fgFlipbook->SetFlipbook(flipbooks[horseRace * 8 + horseGender * 4 + WALK * 2 + FG]);
 	}
+
+	// The walk cycle plays faster in step with xSpeed, so the hooves keep pace with the ground.
+	bgFlipbook->SetPlayRate(1.5f);
+	fgFlipbook->SetPlayRate(1.5f);
 	
 	if (horseRace == UNICORN)
 	{
