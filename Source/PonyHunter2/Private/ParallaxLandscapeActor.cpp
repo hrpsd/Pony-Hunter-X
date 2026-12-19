@@ -1,3 +1,5 @@
+// Copyright Sylvain Michel René Nowé 2026
+
 #include "ParallaxLandscapeActor.h"
 
 #include "Async/ParallelFor.h"
