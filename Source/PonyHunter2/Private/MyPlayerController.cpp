@@ -4,10 +4,22 @@
 #include "Engine/LocalPlayer.h"
 #include "InputMappingContext.h"
 #include "EnhancedInputComponent.h"
+#include "InputAction.h"
+#include "InputCoreTypes.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/GameplayStatics.h"
+#include "UObject/ConstructorHelpers.h"
 
 #include "HorseActor.h"
+
+AMyPlayerController::AMyPlayerController()
+{
+	static ConstructorHelpers::FObjectFinder<UInputAction> ExitActionAsset(TEXT("/Game/ExitAction.ExitAction"));
+	if (ExitActionAsset.Succeeded())
+	{
+		exitAction = ExitActionAsset.Object;
+	}
+}
 
 void AMyPlayerController::BeginPlay()
 {
@@ -21,6 +33,13 @@ void AMyPlayerController::BeginPlay()
 		{
 			Subsystem->AddMappingContext(CurrentContext, 0);
 		}
+
+		if (exitAction)
+		{
+			ExitMappingContext = NewObject<UInputMappingContext>(this, TEXT("ExitMappingContext"));
+			ExitMappingContext->MapKey(exitAction, EKeys::Escape);
+			Subsystem->AddMappingContext(ExitMappingContext, 0);
+		}
 	}
 }
 
@@ -30,6 +49,10 @@ void AMyPlayerController::SetupInputComponent()
 	
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(InputComponent)) {
 		EnhancedInputComponent->BindAction(fireAction, ETriggerEvent::Started, this, &AMyPlayerController::OnLeftMouseButtonClicked);
+		if (exitAction)
+		{
+			EnhancedInputComponent->BindAction(exitAction, ETriggerEvent::Started, this, &AMyPlayerController::OnExitPressed);
+		}
 	}
 }
 
@@ -85,3 +108,8 @@ void AMyPlayerController::OnLeftMouseButtonClicked()
 	UGameplayStatics::PlaySoundAtLocation(GetWorld(), rifleSound, FVector::ZeroVector);
 }
 
+void AMyPlayerController::OnExitPressed()
+{
+	UE_LOG(LogTemp, Display, TEXT("EXIT"));
+	UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
+}
