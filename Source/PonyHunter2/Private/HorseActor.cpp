@@ -65,7 +65,7 @@ void AHorseActor::Tick(float DeltaTime)
 		
 		FVector location = GetActorLocation();
 		location.X += xSpeed * DeltaTime;
-		location.Z = rowY + sin * scale * 300.0f;
+		location.Z = rowY; //+sin * scale * 300.0f;
 		SetActorLocation(location);
 		
 		if (!flipped && location.X < -2000.0f || flipped && location.X > 2000.0f)
@@ -83,8 +83,8 @@ void AHorseActor::Tick(float DeltaTime)
 
 void AHorseActor::SetSortPriority(int priority)
 {
-	bgFlipbook->SetTranslucentSortPriority(priority * 2);
-	fgFlipbook->SetTranslucentSortPriority(priority * 2 + 1);
+	bgFlipbook->SetTranslucentSortPriority(priority);
+	fgFlipbook->SetTranslucentSortPriority(priority + 1);
 }
 
 void AHorseActor::Hit()

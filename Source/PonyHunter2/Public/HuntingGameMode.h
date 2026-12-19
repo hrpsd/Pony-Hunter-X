@@ -24,8 +24,6 @@ public:
 	
 	int numHorses = 0;
 	
-	const int numRows = 4;
-	
 	UPROPERTY(EditAnywhere)
 	TSubclassOf<AHorseActor> BPHorse;
 
@@ -36,4 +34,9 @@ public:
 	virtual void BeginPlay() override;
 
 	void LeftClick();
+
+private:
+	/** The backdrop the horse rows are drawn into. */
+	UPROPERTY(Transient)
+	TObjectPtr<AParallaxLandscapeActor> Landscape;
 };

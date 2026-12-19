@@ -125,8 +125,26 @@ AParallaxLandscapeActor::AParallaxLandscapeActor()
 	AddLayer(ECountryLayer::FarHills, 0.15f, 0.f, 550.f);
 	AddLayer(ECountryLayer::Farmland, 0.3f, 0.f, 450.f);
 	AddLayer(ECountryLayer::Meadow, 0.5f, 0.f, 300.f);
-	AddLayer(ECountryLayer::Foreground, 0.8f, 0.f, 150.f);
+	AddLayer(ECountryLayer::Woods, 0.6f, 0.f, 220.f);
+	AddLayer(ECountryLayer::Grove, 0.72f, 0.f, 120.f);
+	AddLayer(ECountryLayer::Foreground, 0.85f, 0.f, 40.f);
 	AddLayer(ECountryLayer::FrontTrees, 1.6f, 0.f, -600.f);
+
+	// Each row walks on the ground of its layer, just above the crest of the next nearer one (see CountrysidePainter::Ground).
+	HorseRowLayers = {ECountryLayer::Grove, ECountryLayer::Woods, ECountryLayer::Meadow};
+}
+
+int32 AParallaxLandscapeActor::GetLayerSortPriority(ECountryLayer Layer) const
+{
+	return BaseSortPriority + static_cast<int32>(Layer) * LayerSortStep;
+}
+
+int32 AParallaxLandscapeActor::GetHorseSortPriority(int32 Row, int32 HorseIndex) const
+{
+	const ECountryLayer Layer = HorseRowLayers.Num() > 0 ? HorseRowLayers[FMath::Clamp(Row, 0, HorseRowLayers.Num() - 1)] : ECountryLayer::Foreground;
+	// Two values per horse, kept between this layer and the next one.
+	const int32 Slot = FMath::Abs(HorseIndex) % (LayerSortStep / 2 - 1);
+	return GetLayerSortPriority(Layer) + 1 + Slot * 2;
 }
 
 void AParallaxLandscapeActor::BeginPlay()
@@ -195,9 +213,8 @@ void AParallaxLandscapeActor::BuildLayers()
 		Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
 		Mesh->SetGenerateOverlapEvents(false);
 		Mesh->SetCastShadow(false);
-		// Layers behind the gameplay plane draw before the horses, layers in front of it after them.
-		const bool bInFront = LayerStates[Index].DepthBehindPlane < 0.f;
-		Mesh->SetTranslucentSortPriority((bInFront ? FrontSortPriority : BaseSortPriority) + static_cast<int32>(Layer));
+		// Far layers draw first; the horse rows slot in between (GetHorseSortPriority).
+		Mesh->SetTranslucentSortPriority(GetLayerSortPriority(Layer));
 		Mesh->RegisterComponent();
 		Mesh->SetWorldTransform(FTransform::Identity);
 		Mesh->SetMaterial(0, LayerMID);

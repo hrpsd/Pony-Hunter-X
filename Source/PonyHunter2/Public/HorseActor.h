@@ -50,6 +50,7 @@ public:
 	UPROPERTY(EditAnywhere)
 	TArray<UPaperFlipbook*> flipbooks;
 	
+	/** Sets the translucent sort priority of the body; the foreground layer (mane, outline) gets the next value. */
 	void SetSortPriority(int priority);
 	void Hit();
 };

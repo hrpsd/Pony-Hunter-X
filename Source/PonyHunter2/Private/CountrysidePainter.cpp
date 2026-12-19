@@ -611,17 +611,6 @@ namespace
 		DrawCanopy(C, Rng, X, CY, Radius, Leaf, Tint);
 	}
 
-	void DrawPoplar(FCanvas& C, float X, float BaseY, float Height, const FRGB& Leaf, const FTint& Tint)
-	{
-		const float RX = std::max(0.8f, Height * 0.13f);
-		const float RY = Height * 0.46f;
-		const float CY = BaseY - Height * 0.52f;
-		FillCapsule(C, X, BaseY, X, CY + RY * 0.8f, std::max(0.4f, RX * 0.15f), std::max(0.3f, RX * 0.1f), Tint(BarkDark));
-		FillEllipse(C, X, CY, RX, RY, Tint(Mul(Leaf, 0.66f)));
-		FillEllipse(C, X - RX * 0.22f, CY - RY * 0.04f, RX * 0.68f, RY * 0.93f, Tint(Leaf));
-		FillEllipse(C, X - RX * 0.42f, CY - RY * 0.14f, RX * 0.3f, RY * 0.72f, Tint(Mul(Leaf, 1.3f)), 0.7f);
-	}
-
 	void DrawConifer(FCanvas& C, float X, float BaseY, float Height, const FRGB& Leaf, const FTint& Tint)
 	{
 		FillCapsule(C, X, BaseY, X, BaseY - Height * 0.3f, std::max(0.5f, Height * 0.035f), std::max(0.4f, Height * 0.025f), Tint(BarkDark));
@@ -637,239 +626,249 @@ namespace
 		}
 	}
 
-	struct FHouseStyle
+	/** A slender birch: pale trunk with dark marks and a light, airy crown (texels). */
+	void DrawBirch(FCanvas& C, FRng& Rng, float X, float BaseY, float Height, const FTint& Tint)
 	{
-		FRGB Wall;
-		FRGB Roof;
-		bool bChimney = true;
-		bool bBarnDoor = false;
-	};
-
-	/** Two-and-a-half-D cottage: lit gable end on the left, long wall facing the viewer. */
-	void DrawHouse(FCanvas& C, float X, float BaseY, float Width, float Height, const FHouseStyle& Style, const FTint& Tint, bool bShadow)
-	{
-		const float GableW = Width * 0.36f;
-		const float RoofH = Height * 0.78f;
-		const float X0 = X - Width * 0.5f;
-		const float XG = X0 + GableW;
-		const float X1 = X + Width * 0.5f;
-		const float Top = BaseY - Height;
-		const float ApexX = (X0 + XG) * 0.5f;
-		const float ApexY = Top - RoofH;
-		const float Overhang = std::max(0.4f, Width * 0.03f);
-		const float Line = std::max(0.3f, Width * 0.012f);
-
-		if (bShadow)
+		const float TrunkW = std::max(0.5f, Height * 0.028f);
+		const float TopX = X + Rng.Range(-0.07f, 0.07f) * Height;
+		const float TopY = BaseY - Height * 0.92f;
+		FillCapsule(C, X, BaseY, TopX, TopY, TrunkW, TrunkW * 0.4f, Tint(FRGB{0.9f, 0.89f, 0.84f}));
+		FillCapsule(C, X + TrunkW * 0.4f, BaseY, TopX + TrunkW * 0.15f, TopY, TrunkW * 0.45f, TrunkW * 0.15f, Tint(FRGB{0.64f, 0.64f, 0.62f}), 0.8f);
+		const int32_t Marks = std::min(14, std::max(2, static_cast<int32_t>(Height / 9.f)));
+		for (int32_t I = 0; I < Marks; ++I)
 		{
-			DrawGroundShadow(C, X, BaseY, Width * 0.9f, Tint, 0.3f);
+			const float T = Rng.Range(0.04f, 0.7f);
+			const float MX = Lerp(X, TopX, T);
+			const float MY = Lerp(BaseY, TopY, T);
+			const float HalfW = TrunkW * Lerp(1.f, 0.45f, T);
+			FillRect(C, MX - HalfW, MY, MX + HalfW * Rng.Range(-0.3f, 0.7f), MY + std::max(0.5f, TrunkW * 0.3f), Tint(FRGB{0.16f, 0.14f, 0.13f}), 0.85f);
 		}
-		if (Style.bChimney)
-		{
-			const float CX = ApexX + (X1 - XG) * 0.66f;
-			FillRect(C, CX, ApexY - Height * 0.24f, CX + std::max(0.8f, Width * 0.055f), ApexY + RoofH * 0.4f, Tint(Mul(Style.Roof, 0.78f)));
-		}
-		FillPolygon(C, {{X0, BaseY}, {X0, Top}, {ApexX, ApexY}, {XG, Top}, {XG, BaseY}}, Tint(Lighten(Style.Wall, 0.08f)));
-		FillRect(C, XG, Top, X1, BaseY, Tint(Mul(Style.Wall, 0.82f)));
-		FillPolygon(C, {{ApexX, ApexY}, {ApexX + (X1 - XG) + Overhang, ApexY}, {X1 + Overhang, Top + Overhang}, {XG, Top + Overhang}}, Tint(Style.Roof));
-		// Gable edge and the shadow line under the eave.
-		FillCapsule(C, ApexX, ApexY, XG + Overhang * 0.5f, Top + Overhang, Line, Line, Tint(Mul(Style.Roof, 0.6f)));
-		FillCapsule(C, XG, Top + Overhang + Line, X1, Top + Overhang + Line, Line, Line, Tint(Mul(Style.Wall, 0.55f)), 0.6f);
-		FillCapsule(C, ApexX, ApexY, ApexX + (X1 - XG) + Overhang, ApexY, Line * 0.8f, Line * 0.8f, Tint(Lighten(Style.Roof, 0.25f)), 0.8f);
-
-		if (Width < 14.f)
-		{
-			return;
-		}
-		const FRGB Glass = Tint(FRGB{0.22f, 0.28f, 0.36f});
-		const FRGB Frame = Tint(FRGB{0.96f, 0.95f, 0.9f});
-		const float WinW = std::max(1.f, Height * 0.2f);
-		const float WinH = std::max(1.2f, Height * 0.27f);
-		if (Style.bBarnDoor)
-		{
-			const float DX0 = Lerp(XG, X1, 0.32f);
-			const float DX1 = Lerp(XG, X1, 0.68f);
-			const float DY0 = Top + Height * 0.25f;
-			FillRect(C, DX0, DY0, DX1, BaseY, Tint(Mul(Style.Wall, 0.6f)));
-			const float Trim = std::max(0.4f, Width * 0.012f);
-			FillCapsule(C, DX0, DY0, DX1, BaseY, Trim, Trim, Frame);
-			FillCapsule(C, DX1, DY0, DX0, BaseY, Trim, Trim, Frame);
-			FillCapsule(C, DX0, DY0, DX1, DY0, Trim, Trim, Frame);
-			FillCapsule(C, DX0, DY0, DX0, BaseY, Trim, Trim, Frame);
-			FillCapsule(C, DX1, DY0, DX1, BaseY, Trim, Trim, Frame);
-			FillCapsule(C, ApexX, ApexY, X0, Top, Trim, Trim, Frame);
-			FillCapsule(C, ApexX, ApexY, XG, Top, Trim, Trim, Frame);
-			FillRect(C, ApexX - WinW * 0.5f, Top - RoofH * 0.45f, ApexX + WinW * 0.5f, Top - RoofH * 0.45f + WinH * 0.8f, Glass);
-			return;
-		}
-		const int32_t Windows = std::max(1, static_cast<int32_t>((X1 - XG) / (WinW * 2.8f)));
-		const int32_t DoorSlot = Windows / 2;
-		for (int32_t I = 0; I < Windows; ++I)
-		{
-			const float WX = Lerp(XG, X1, (I + 0.5f) / Windows);
-			if (I == DoorSlot && Windows > 1)
-			{
-				FillRect(C, WX - WinW * 0.55f, BaseY - Height * 0.52f, WX + WinW * 0.55f, BaseY, Tint(FRGB{0.45f, 0.25f, 0.16f}));
-				continue;
-			}
-			FillRect(C, WX - WinW * 0.6f, Top + Height * 0.28f - WinH * 0.1f, WX + WinW * 0.6f, Top + Height * 0.28f + WinH * 1.1f, Frame);
-			FillRect(C, WX - WinW * 0.45f, Top + Height * 0.28f, WX + WinW * 0.45f, Top + Height * 0.28f + WinH, Glass);
-		}
-		FillRect(C, ApexX - WinW * 0.45f, Top - RoofH * 0.1f, ApexX + WinW * 0.45f, Top + Height * 0.15f, Glass);
-	}
-
-	void DrawSilo(FCanvas& C, float X, float BaseY, float Width, float Height, const FTint& Tint, bool bShadow)
-	{
-		if (bShadow)
-		{
-			DrawGroundShadow(C, X, BaseY, Width * 1.3f, Tint, 0.3f);
-		}
-		const FRGB Lit{0.86f, 0.87f, 0.86f};
-		const FRGB Shade{0.55f, 0.58f, 0.6f};
-		FillEllipse(C, X, BaseY - Height, Width * 0.5f, Width * 0.42f, Tint(Mix(Lit, Shade, 0.35f)));
-		FillEllipse(C, X - Width * 0.15f, BaseY - Height - Width * 0.12f, Width * 0.2f, Width * 0.16f, Tint(Lighten(Lit, 0.4f)), 0.8f);
-		const int32_t Strips = std::max(2, static_cast<int32_t>(Width / 1.5f));
-		for (int32_t I = 0; I < Strips; ++I)
-		{
-			const float T0 = static_cast<float>(I) / Strips;
-			const float T1 = static_cast<float>(I + 1) / Strips;
-			const float Light = 1.f - std::pow(std::abs(T0 - 0.28f) / 0.72f, 0.8f);
-			FillRect(C, X - Width * 0.5f + Width * T0, BaseY - Height, X - Width * 0.5f + Width * T1, BaseY, Tint(Mix(Shade, Lit, Clamp01(Light))));
-		}
-		for (int32_t Band = 1; Band < 6; ++Band)
-		{
-			const float BY = BaseY - Height * Band / 6.f;
-			FillRect(C, X - Width * 0.5f, BY, X + Width * 0.5f, BY + std::max(0.35f, Width * 0.04f), Tint(Mul(Shade, 0.8f)), 0.6f);
-		}
-	}
-
-	void DrawChurch(FCanvas& C, float X, float BaseY, float Size, const FTint& Tint, bool bShadow)
-	{
-		const FHouseStyle Nave{FRGB{0.93f, 0.9f, 0.83f}, FRGB{0.38f, 0.4f, 0.47f}, false, false};
-		DrawHouse(C, X + Size * 0.3f, BaseY, Size, Size * 0.4f, Nave, Tint, bShadow);
-		const float TW = Size * 0.24f;
-		const float TX0 = X - Size * 0.38f;
-		const float TTop = BaseY - Size * 0.86f;
-		const FRGB Stone{0.9f, 0.87f, 0.8f};
-		FillRect(C, TX0, TTop, TX0 + TW, BaseY, Tint(Mul(Stone, 0.86f)));
-		FillRect(C, TX0, TTop, TX0 + TW * 0.45f, BaseY, Tint(Lighten(Stone, 0.1f)));
-		const float SpireTop = TTop - Size * 0.62f;
-		FillPolygon(C, {{TX0 - TW * 0.06f, TTop}, {TX0 + TW * 0.5f, SpireTop}, {TX0 + TW * 1.06f, TTop}}, Tint(FRGB{0.3f, 0.33f, 0.4f}));
-		FillPolygon(C, {{TX0 - TW * 0.06f, TTop}, {TX0 + TW * 0.5f, SpireTop}, {TX0 + TW * 0.42f, TTop}}, Tint(FRGB{0.45f, 0.48f, 0.56f}));
-		if (Size > 20.f)
-		{
-			FillCircle(C, TX0 + TW * 0.5f, TTop + Size * 0.14f, TW * 0.22f, Tint(FRGB{0.98f, 0.97f, 0.92f}));
-			FillCircle(C, TX0 + TW * 0.5f, TTop + Size * 0.14f, TW * 0.14f, Tint(FRGB{0.25f, 0.27f, 0.33f}));
-			FillRect(C, TX0 + TW * 0.35f, TTop + Size * 0.3f, TX0 + TW * 0.65f, TTop + Size * 0.42f, Tint(FRGB{0.2f, 0.22f, 0.28f}));
-		}
-		const float Cross = std::max(0.35f, Size * 0.012f);
-		FillCapsule(C, TX0 + TW * 0.5f, SpireTop, TX0 + TW * 0.5f, SpireTop - Size * 0.1f, Cross, Cross, Tint(FRGB{0.35f, 0.3f, 0.2f}));
-		FillCapsule(C, TX0 + TW * 0.5f - Size * 0.03f, SpireTop - Size * 0.07f, TX0 + TW * 0.5f + Size * 0.03f, SpireTop - Size * 0.07f, Cross, Cross, Tint(FRGB{0.35f, 0.3f, 0.2f}));
-	}
-
-	void DrawWindmill(FCanvas& C, float X, float BaseY, float Height, float SailAngle, const FTint& Tint, bool bShadow)
-	{
-		const float WB = Height * 0.36f;
-		const float WT = Height * 0.2f;
-		const float Top = BaseY - Height;
-		if (bShadow)
-		{
-			DrawGroundShadow(C, X, BaseY, WB * 1.4f, Tint, 0.3f);
-		}
-		const FRGB Wall{0.93f, 0.91f, 0.86f};
-		FillPolygon(C, {{X - WB * 0.5f, BaseY}, {X - WT * 0.5f, Top}, {X + WT * 0.5f, Top}, {X + WB * 0.5f, BaseY}}, Tint(Mul(Wall, 0.78f)));
-		FillPolygon(C, {{X - WB * 0.5f, BaseY}, {X - WT * 0.5f, Top}, {X - WT * 0.05f, Top}, {X - WB * 0.08f, BaseY}}, Tint(Lighten(Wall, 0.1f)));
-		FillRect(C, X - WB * 0.12f, BaseY - Height * 0.2f, X + WB * 0.1f, BaseY, Tint(FRGB{0.4f, 0.26f, 0.16f}));
-		FillRect(C, X - WT * 0.15f, Top + Height * 0.32f, X + WT * 0.15f, Top + Height * 0.42f, Tint(FRGB{0.25f, 0.28f, 0.35f}));
-		FillEllipse(C, X, Top, WT * 0.78f, Height * 0.11f, Tint(FRGB{0.42f, 0.28f, 0.2f}));
-		FillEllipse(C, X - WT * 0.2f, Top - Height * 0.04f, WT * 0.35f, Height * 0.05f, Tint(FRGB{0.58f, 0.42f, 0.3f}), 0.8f);
-
-		const float HubX = X + WT * 0.15f;
-		const float HubY = Top - Height * 0.02f;
-		const float Len = Height * 0.62f;
-		const float Spar = std::max(0.35f, Height * 0.012f);
-		for (int32_t Blade = 0; Blade < 4; ++Blade)
-		{
-			const float A = SailAngle + Blade * Tau * 0.25f;
-			const float DX = std::cos(A);
-			const float DY = std::sin(A);
-			const float PX = -DY;
-			const float PY = DX;
-			auto At = [&](float Along, float Across) { return FPt{HubX + DX * Len * Along + PX * Len * Across, HubY + DY * Len * Along + PY * Len * Across}; };
-			const FPt P0 = At(0.22f, 0.03f), P1 = At(0.98f, 0.03f), P2 = At(0.98f, 0.2f), P3 = At(0.22f, 0.2f);
-			FillPolygon(C, {P0, P1, P2, P3}, Tint(FRGB{0.95f, 0.92f, 0.84f}), 0.92f);
-			if (Height > 30.f)
-			{
-				for (int32_t Rung = 0; Rung <= 5; ++Rung)
-				{
-					const float Along = Lerp(0.24f, 0.96f, Rung / 5.f);
-					const FPt R0 = At(Along, 0.03f), R1 = At(Along, 0.2f);
-					FillCapsule(C, R0.X, R0.Y, R1.X, R1.Y, Spar * 0.5f, Spar * 0.5f, Tint(WoodDark), 0.6f);
-				}
-				const FPt E0 = At(0.22f, 0.2f), E1 = At(0.98f, 0.2f);
-				FillCapsule(C, E0.X, E0.Y, E1.X, E1.Y, Spar * 0.5f, Spar * 0.5f, Tint(WoodDark), 0.6f);
-			}
-			FillCapsule(C, HubX, HubY, HubX + DX * Len, HubY + DY * Len, Spar, Spar * 0.7f, Tint(WoodDark));
-		}
-		FillCircle(C, HubX, HubY, Spar * 2.2f, Tint(FRGB{0.25f, 0.18f, 0.12f}));
-	}
-
-	void DrawSheep(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, bool bFaceLeft, const FTint& Tint)
-	{
-		const float Dir = bFaceLeft ? -1.f : 1.f;
-		const FRGB Leg{0.18f, 0.16f, 0.15f};
-		DrawGroundShadow(C, X, BaseY, Size * 0.7f, Tint, 0.25f);
-		const float LegW = std::max(0.35f, Size * 0.05f);
-		for (float LX : {-0.28f, -0.12f, 0.14f, 0.3f})
-		{
-			FillCapsule(C, X + LX * Size, BaseY - Size * 0.35f, X + LX * Size, BaseY, LegW, LegW, Tint(Leg));
-		}
-		const float BY = BaseY - Size * 0.52f;
-		FillEllipse(C, X, BY, Size * 0.48f, Size * 0.3f, Tint(FRGB{0.78f, 0.77f, 0.72f}));
+		const FRGB Leaf{0.5f, 0.66f, 0.26f};
+		// Loose clumps round the top of the trunk, the widest part of the crown a little below the top.
 		for (int32_t I = 0; I < 6; ++I)
 		{
-			FillCircle(C, X + Rng.Range(-0.32f, 0.26f) * Size, BY + Rng.Range(-0.2f, 0.05f) * Size, Size * Rng.Range(0.13f, 0.2f), Tint(FRGB{0.97f, 0.96f, 0.92f}));
+			const float T = Rng.Range(0.5f, 0.95f);
+			const float Spread = Height * 0.17f * (1.f - 0.6f * SmoothStep(0.7f, 0.95f, T));
+			const float R = Height * Rng.Range(0.08f, 0.11f);
+			DrawCanopy(C, Rng, Lerp(X, TopX, T) + Rng.Range(-1.f, 1.f) * Spread, Lerp(BaseY, TopY, T), R, Leaf, Tint);
 		}
-		FillEllipse(C, X + Dir * Size * 0.5f, BY - Size * 0.04f, Size * 0.15f, Size * 0.12f, Tint(Leg));
-		FillEllipse(C, X + Dir * Size * 0.42f, BY - Size * 0.12f, Size * 0.07f, Size * 0.04f, Tint(Leg));
 	}
 
-	void DrawCow(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, bool bFaceLeft, const FTint& Tint)
+	/** A spruce: narrow, dark and many-tiered, its boughs drooping at the tips (texels). */
+	void DrawSpruce(FCanvas& C, float X, float BaseY, float Height, const FRGB& Leaf, const FTint& Tint)
 	{
-		const float Dir = bFaceLeft ? -1.f : 1.f;
-		const FRGB Hide{0.97f, 0.96f, 0.93f};
-		const FRGB Patch{0.13f, 0.12f, 0.12f};
-		DrawGroundShadow(C, X, BaseY, Size * 0.75f, Tint, 0.25f);
-		const float LegW = std::max(0.4f, Size * 0.055f);
-		for (float LX : {-0.3f, -0.18f, 0.2f, 0.32f})
+		FillCapsule(C, X, BaseY, X, BaseY - Height * 0.2f, std::max(0.5f, Height * 0.03f), std::max(0.4f, Height * 0.02f), Tint(BarkDark));
+		const FRGB Dark = Tint(Mul(Leaf, 0.7f));
+		const FRGB Lit = Tint(Mul(Leaf, 1.18f));
+		constexpr int32_t Tiers = 7;
+		for (int32_t Tier = 0; Tier < Tiers; ++Tier)
 		{
-			FillCapsule(C, X + LX * Size, BaseY - Size * 0.4f, X + LX * Size, BaseY, LegW, LegW * 0.9f, Tint(Mul(Hide, 0.85f)));
+			const float Top = BaseY - Height + Tier * Height * 0.115f;
+			const float Bottom = Top + Height * 0.2f;
+			const float Half = Height * (0.045f + 0.03f * Tier);
+			const float Droop = Height * 0.025f;
+			FillPolygon(C, {{X, Top}, {X + Half, Bottom + Droop}, {X + Half * 0.55f, Bottom}, {X - Half * 0.55f, Bottom}, {X - Half, Bottom + Droop}}, Dark);
+			FillPolygon(C, {{X, Top}, {X - Half * 0.06f, Bottom - Height * 0.015f}, {X - Half * 0.55f, Bottom}, {X - Half * 0.92f, Bottom + Droop}}, Lit);
 		}
-		const float BY = BaseY - Size * 0.56f;
-		FillCapsule(C, X - Size * 0.3f, BY, X + Size * 0.3f, BY, Size * 0.2f, Size * 0.2f, Tint(Hide));
-		for (int32_t I = 0; I < 3; ++I)
-		{
-			FillEllipse(C, X + Rng.Range(-0.3f, 0.25f) * Size, BY + Rng.Range(-0.08f, 0.06f) * Size, Size * Rng.Range(0.07f, 0.12f), Size * Rng.Range(0.06f, 0.1f), Tint(Patch));
-		}
-		FillEllipse(C, X + Dir * Size * 0.55f, BY - Size * 0.04f, Size * 0.13f, Size * 0.11f, Tint(Hide));
-		FillEllipse(C, X + Dir * Size * 0.62f, BY + Size * 0.03f, Size * 0.07f, Size * 0.055f, Tint(FRGB{0.9f, 0.68f, 0.66f}));
-		FillEllipse(C, X + Dir * Size * 0.5f, BY - Size * 0.12f, Size * 0.06f, Size * 0.035f, Tint(Patch));
-		FillCapsule(C, X - Dir * Size * 0.48f, BY - Size * 0.08f, X - Dir * Size * 0.54f, BY + Size * 0.24f, LegW * 0.5f, LegW * 0.4f, Tint(Mul(Hide, 0.8f)));
 	}
 
-	void DrawHayBale(FCanvas& C, float X, float BaseY, float Radius, const FTint& Tint)
+	/** A Scots pine: a tall bare trunk, orange near the top, under a few flat dark clumps of needles (texels). */
+	void DrawPine(FCanvas& C, FRng& Rng, float X, float BaseY, float Height, const FTint& Tint)
 	{
-		const FRGB Straw{0.91f, 0.78f, 0.42f};
-		DrawGroundShadow(C, X, BaseY, Radius * 1.6f, Tint, 0.3f);
-		const float CY = BaseY - Radius;
-		FillRect(C, X, CY - Radius, X + Radius * 0.9f, BaseY, Tint(Mul(Straw, 0.78f)));
-		FillEllipse(C, X + Radius * 0.9f, CY, Radius * 0.3f, Radius, Tint(Mul(Straw, 0.7f)));
-		FillCircle(C, X, CY, Radius, Tint(Straw));
-		for (float Ring : {0.75f, 0.5f, 0.25f})
+		const float TrunkW = std::max(0.5f, Height * 0.028f);
+		const float TopX = X + Rng.Range(-0.06f, 0.06f) * Height;
+		const float TopY = BaseY - Height * 0.85f;
+		FillCapsule(C, X, BaseY, TopX, TopY, TrunkW, TrunkW * 0.5f, Tint(FRGB{0.38f, 0.24f, 0.16f}));
+		FillCapsule(C, Lerp(X, TopX, 0.4f), Lerp(BaseY, TopY, 0.4f), TopX, TopY, TrunkW * 0.75f, TrunkW * 0.45f, Tint(FRGB{0.74f, 0.44f, 0.24f}));
+		const FRGB Leaf{0.2f, 0.36f, 0.27f};
+		const int32_t Clumps = Rng.IRange(4, 6);
+		for (int32_t I = 0; I < Clumps; ++I)
 		{
-			FillCircle(C, X, CY, Radius * Ring + 0.6f, Tint(Mul(Straw, 0.8f)), 0.7f);
-			FillCircle(C, X, CY, Radius * Ring, Tint(Lighten(Straw, 0.12f * Ring)));
+			const float T = Rng.Range(0.7f, 1.f);
+			const float AX = Lerp(X, TopX, std::min(T, 0.97f));
+			const float AY = Lerp(BaseY, TopY, std::min(T, 0.97f));
+			const float CX = AX + Rng.Range(-1.f, 1.f) * Height * 0.17f * (1.25f - T);
+			const float CY = BaseY - Height * T;
+			FillCapsule(C, AX, AY, CX, CY, TrunkW * 0.4f, TrunkW * 0.2f, Tint(FRGB{0.38f, 0.24f, 0.16f}));
+			DrawCanopy(C, Rng, CX, CY, Height * Rng.Range(0.07f, 0.1f), Leaf, Tint);
 		}
-		FillCircle(C, X - Radius * 0.35f, CY - Radius * 0.35f, Radius * 0.3f, Tint(Lighten(Straw, 0.35f)), 0.45f);
+	}
+
+	/** A poplar: a slim column of leaves, narrowing to the top (texels). */
+	void DrawPoplar(FCanvas& C, FRng& Rng, float X, float BaseY, float Height, const FTint& Tint)
+	{
+		const float TrunkW = std::max(0.5f, Height * 0.025f);
+		FillCapsule(C, X, BaseY, X, BaseY - Height * 0.8f, TrunkW, TrunkW * 0.4f, Tint(BarkDark));
+		const FRGB Leaf = Mul(FRGB{0.42f, 0.6f, 0.22f}, Rng.Range(0.9f, 1.08f));
+		constexpr int32_t Clumps = 7;
+		for (int32_t I = 0; I < Clumps; ++I)
+		{
+			const float T = 0.24f + I * 0.105f;
+			const float R = Height * 0.11f * (1.f - 0.5f * SmoothStep(0.5f, 0.9f, T));
+			DrawCanopy(C, Rng, X + Rng.Range(-0.03f, 0.03f) * Height, BaseY - Height * T, R, Leaf, Tint);
+		}
+	}
+
+	/** An oak: a short, thick trunk forking into limbs under a broad crown of several lobes (texels). Size is about a lobe's radius. */
+	void DrawOak(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		DrawGroundShadow(C, X, BaseY, Size * 1.9f, Tint);
+		const float TrunkW = std::max(0.6f, Size * 0.19f);
+		const float ForkY = BaseY - Size * Rng.Range(0.9f, 1.2f);
+		FillCapsule(C, X, BaseY, X, ForkY, TrunkW, TrunkW * 0.75f, Tint(BarkDark));
+		FillCapsule(C, X - TrunkW * 0.35f, BaseY - 0.5f, X - TrunkW * 0.25f, ForkY, TrunkW * 0.35f, TrunkW * 0.25f, Tint(BarkLight));
+		// Lobes: across, up and radius, in Sizes; the middle one last, on top.
+		const float Lobes[4][3] = {{-0.85f, 1.8f, 0.66f}, {0.9f, 1.85f, 0.64f}, {-0.3f, 2.45f, 0.7f}, {0.35f, 2.35f, 0.72f}};
+		const FRGB Leaves[] = {FRGB{0.27f, 0.45f, 0.17f}, FRGB{0.33f, 0.48f, 0.18f}, FRGB{0.3f, 0.43f, 0.2f}};
+		const FRGB Leaf = Mul(Leaves[Rng.IRange(0, 2)], Rng.Range(0.92f, 1.08f));
+		for (const auto& Lobe : Lobes)
+		{
+			FillCapsule(C, X, ForkY, X + Lobe[0] * Size * 0.75f, BaseY - Lobe[1] * Size * 0.9f, TrunkW * 0.5f, TrunkW * 0.28f, Tint(BarkDark));
+		}
+		for (const auto& Lobe : Lobes)
+		{
+			DrawCanopy(C, Rng, X + Lobe[0] * Size * Rng.Range(0.9f, 1.1f), BaseY - Lobe[1] * Size, Lobe[2] * Size * Rng.Range(0.9f, 1.1f), Leaf, Tint);
+		}
+	}
+
+	/** Two broadleaf trunks leaning apart from one root, each with its own crown (texels). */
+	void DrawTwinTree(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, const FRGB& Leaf, const FTint& Tint)
+	{
+		DrawGroundShadow(C, X, BaseY, Size * 1.6f, Tint);
+		const float TrunkW = std::max(0.5f, Size * 0.1f);
+		for (int32_t Side = -1; Side <= 1; Side += 2)
+		{
+			const float Lean = Side * Size * Rng.Range(0.35f, 0.55f);
+			const float TopY = BaseY - Size * Rng.Range(1.5f, 2.f);
+			FillCapsule(C, X + Side * TrunkW * 0.4f, BaseY, X + Lean, TopY, TrunkW, TrunkW * 0.55f, Tint(BarkDark));
+			FillCapsule(C, X + Side * TrunkW * 0.4f - TrunkW * 0.3f, BaseY - 0.5f, X + Lean - TrunkW * 0.2f, TopY, TrunkW * 0.35f, TrunkW * 0.2f, Tint(BarkLight));
+			DrawCanopy(C, Rng, X + Lean * 1.2f, TopY - Size * 0.45f, Size * Rng.Range(0.65f, 0.82f), Mul(Leaf, Rng.Range(0.94f, 1.06f)), Tint);
+		}
+	}
+
+	/** A hazel: a clump of thin stems fanning out, each with a tuft of leaves (texels). */
+	void DrawHazel(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		DrawGroundShadow(C, X, BaseY, Size * 1.5f, Tint);
+		const FRGB Leaf = Mul(FRGB{0.4f, 0.58f, 0.22f}, Rng.Range(0.9f, 1.08f));
+		const int32_t Stems = Rng.IRange(4, 6);
+		const float StemW = std::max(0.4f, Size * 0.04f);
+		float Tops[6][2];
+		for (int32_t I = 0; I < Stems; ++I)
+		{
+			const float Fan = (I + 0.5f) / Stems * 2.f - 1.f;
+			Tops[I][0] = X + Fan * Size * Rng.Range(0.6f, 0.9f);
+			Tops[I][1] = BaseY - Size * Rng.Range(1.4f, 2.1f) * (1.f - 0.25f * std::fabs(Fan));
+			FillCapsule(C, X + Fan * StemW * 2.f, BaseY, Tops[I][0], Tops[I][1], StemW, StemW * 0.5f, Tint(BarkLight));
+		}
+		for (int32_t I = 0; I < Stems; ++I)
+		{
+			DrawCanopy(C, Rng, Tops[I][0], Tops[I][1], Size * Rng.Range(0.3f, 0.4f), Leaf, Tint);
+			// A smaller tuft partway up the stem.
+			const float T = Rng.Range(0.45f, 0.7f);
+			DrawCanopy(C, Rng, Lerp(X, Tops[I][0], T), Lerp(BaseY, Tops[I][1], T), Size * Rng.Range(0.18f, 0.26f), Mul(Leaf, 0.9f), Tint);
+		}
+	}
+
+	/** A dead tree: a pale, tapering trunk with a few broken limbs and ivy at its foot (texels). */
+	void DrawSnag(FCanvas& C, FRng& Rng, float X, float BaseY, float Height, const FTint& Tint)
+	{
+		const FRGB Wood{0.5f, 0.45f, 0.4f};
+		const float TrunkW = std::max(0.5f, Height * 0.045f);
+		const float TopX = X + Rng.Range(-0.08f, 0.08f) * Height;
+		const float TopY = BaseY - Height;
+		FillCapsule(C, X, BaseY, TopX, TopY, TrunkW, TrunkW * 0.3f, Tint(Mul(Wood, 0.75f)));
+		FillCapsule(C, X - TrunkW * 0.3f, BaseY - 0.5f, Lerp(X, TopX, 0.8f) - TrunkW * 0.1f, Lerp(BaseY, TopY, 0.8f), TrunkW * 0.35f, TrunkW * 0.12f, Tint(Wood));
+		const int32_t Limbs = Rng.IRange(3, 5);
+		for (int32_t I = 0; I < Limbs; ++I)
+		{
+			const float T = Rng.Range(0.35f, 0.85f);
+			const float AX = Lerp(X, TopX, T);
+			const float AY = Lerp(BaseY, TopY, T);
+			const float Side = Rng.Chance(0.5f) ? -1.f : 1.f;
+			const float Len = Height * Rng.Range(0.12f, 0.25f) * (1.1f - T * 0.5f);
+			FillCapsule(C, AX, AY, AX + Side * Len, AY - Len * Rng.Range(0.4f, 1.f), TrunkW * 0.45f * (1.f - T * 0.5f), TrunkW * 0.15f, Tint(Mul(Wood, 0.75f)));
+		}
+		DrawCanopy(C, Rng, X, BaseY - Height * 0.08f, Height * 0.08f, FRGB{0.18f, 0.34f, 0.16f}, Tint);
+	}
+
+	/** One woodland tree of a random kind. Size is about a broadleaf's crown radius; trees average about 3.4 Sizes tall (texels). */
+	void DrawWoodTree(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		const FRGB Leaves[] = {FRGB{0.3f, 0.52f, 0.2f}, FRGB{0.36f, 0.56f, 0.22f}, FRGB{0.26f, 0.46f, 0.18f}, FRGB{0.44f, 0.58f, 0.2f}, FRGB{0.28f, 0.5f, 0.3f}, FRGB{0.5f, 0.62f, 0.24f}};
+		const FRGB Leaf = Mul(Leaves[Rng.IRange(0, 5)], Rng.Range(0.92f, 1.08f));
+		const float Pick = Rng.F();
+		if (Pick < 0.14f)
+		{
+			DrawGroundShadow(C, X, BaseY, Size * 1.1f, Tint);
+			DrawConifer(C, X, BaseY, Size * Rng.Range(3.2f, 4.2f), Rng.Chance(0.5f) ? FRGB{0.18f, 0.37f, 0.22f} : FRGB{0.23f, 0.41f, 0.2f}, Tint);
+		}
+		else if (Pick < 0.23f)
+		{
+			DrawGroundShadow(C, X, BaseY, Size * 0.9f, Tint);
+			DrawSpruce(C, X, BaseY, Size * Rng.Range(3.5f, 4.4f), Rng.Chance(0.5f) ? FRGB{0.14f, 0.3f, 0.25f} : FRGB{0.17f, 0.33f, 0.22f}, Tint);
+		}
+		else if (Pick < 0.31f)
+		{
+			DrawGroundShadow(C, X, BaseY, Size * 0.8f, Tint);
+			DrawPine(C, Rng, X, BaseY, Size * Rng.Range(3.2f, 3.9f), Tint);
+		}
+		else if (Pick < 0.42f)
+		{
+			DrawGroundShadow(C, X, BaseY, Size * 0.9f, Tint);
+			DrawBirch(C, Rng, X, BaseY, Size * Rng.Range(3.f, 3.8f), Tint);
+		}
+		else if (Pick < 0.48f)
+		{
+			DrawGroundShadow(C, X, BaseY, Size * 0.8f, Tint);
+			DrawPoplar(C, Rng, X, BaseY, Size * Rng.Range(3.6f, 4.3f), Tint);
+		}
+		else if (Pick < 0.61f)
+		{
+			DrawOak(C, Rng, X, BaseY, Size * Rng.Range(0.95f, 1.15f), Tint);
+		}
+		else if (Pick < 0.67f)
+		{
+			DrawTwinTree(C, Rng, X, BaseY, Size, Leaf, Tint);
+		}
+		else if (Pick < 0.74f)
+		{
+			// Hazels are an understorey, about half a tree tall.
+			DrawHazel(C, Rng, X, BaseY, Size * Rng.Range(0.8f, 1.f), Tint);
+		}
+		else if (Pick < 0.78f)
+		{
+			// A copper beech, its leaves dark red.
+			DrawRoundTree(C, Rng, X, BaseY, Size * 1.1f, Size * Rng.Range(1.1f, 1.4f), Mul(FRGB{0.46f, 0.2f, 0.2f}, Rng.Range(0.9f, 1.1f)), Tint, true);
+		}
+		else if (Pick < 0.81f)
+		{
+			// A wild cherry in blossom.
+			DrawRoundTree(C, Rng, X, BaseY, Size * 0.9f, Size * Rng.Range(1.1f, 1.5f), FRGB{0.92f, 0.76f, 0.82f}, Tint, true);
+		}
+		else if (Pick < 0.83f)
+		{
+			DrawGroundShadow(C, X, BaseY, Size * 0.7f, Tint);
+			DrawSnag(C, Rng, X, BaseY, Size * Rng.Range(2.4f, 3.2f), Tint);
+		}
+		else
+		{
+			DrawRoundTree(C, Rng, X, BaseY, Size, Size * Rng.Range(1.1f, 1.6f), Leaf, Tint, true);
+		}
+	}
+
+	void PaintFern(FCanvas& C, FRng& Rng, float X, float Y, float Size, float Light);
+
+	/** Size of something standing on the ground at height Z, over its size by the nearest horse row. */
+	float Persp(float Z)
+	{
+		return Ground::ScaleAt(Z) / Ground::ScaleAt(Ground::RowGroundZ[0]);
+	}
+
+	/** DrawWoodTree's Size for an average tree standing on the ground at height Z (its trees are about 3.4 Sizes tall). */
+	float TreeSizeAt(float Z)
+	{
+		return Ground::TreeOverHorse * Ground::HorseHeight * Ground::ScaleAt(Z) / 3.4f;
 	}
 
 	void DrawBlade(FCanvas& C, float X, float BaseY, float Len, float Lean, float Width, const FRGB& Col, float Alpha = 1.f)
@@ -1190,19 +1189,26 @@ namespace
 			});
 		};
 
-		auto Clumps = [&](const std::vector<float>& Ridge, int32_t Count, const FRGB& Leaf, float Haze)
+		// Woods on the hills: clumps of round crowns with dark conifer spires among them.
+		auto Woods = [&](const std::vector<float>& Ridge, int32_t Count, const FRGB& Leaf, const FRGB& Needles, float Haze)
 		{
 			for (int32_t I = 0; I < Count; ++I)
 			{
 				const float X = Rng.Range(0.f, static_cast<float>(W));
 				const float Z = SampleProfile(Ridge, X) - Rng.Range(0.f, 1.f) * Rng.Range(0.f, 70.f) + 1.5f;
 				const FTint Tint{HazeColor, Mist(Z, Haze)};
-				const int32_t Trees = Rng.IRange(2, 7);
+				const int32_t Trees = Rng.IRange(3, 8);
 				for (int32_t T = 0; T < Trees; ++T)
 				{
-					const float TX = X + Rng.Range(-1.f, 1.f) * C.T(10.f);
+					const float TX = X + Rng.Range(-1.f, 1.f) * C.T(15.f);
+					const float TZ = Z + Rng.Range(-1.5f, 1.5f);
+					if (Rng.Chance(0.3f))
+					{
+						DrawConifer(C, TX, C.YOf(TZ), C.T(Rng.Range(10.f, 16.f)), Needles, Tint);
+						continue;
+					}
 					const float R = C.T(Rng.Range(2.5f, 5.5f));
-					const float TY = C.YOf(Z) - R * 0.7f + Rng.Range(-1.f, 1.f);
+					const float TY = C.YOf(TZ) - R * 0.7f;
 					FillCircle(C, TX, TY, R, Tint(Mul(Leaf, 0.8f)));
 					FillCircle(C, TX - R * 0.3f, TY - R * 0.3f, R * 0.55f, Tint(Mul(Leaf, 1.2f)), 0.8f);
 				}
@@ -1210,93 +1216,13 @@ namespace
 		};
 
 		PaintHill(Back, FRGB{0.52f, 0.66f, 0.6f}, 0.5f);
-		Clumps(Back, 60, FRGB{0.32f, 0.47f, 0.42f}, 0.5f);
+		Woods(Back, 110, FRGB{0.32f, 0.47f, 0.42f}, FRGB{0.25f, 0.39f, 0.37f}, 0.5f);
 		PaintHill(Front, FRGB{0.47f, 0.64f, 0.47f}, 0.34f);
-		Clumps(Front, 90, FRGB{0.27f, 0.44f, 0.33f}, 0.34f);
-
-		// Rows of poplars.
-		for (int32_t Row = 0; Row < 6; ++Row)
-		{
-			float X = Rng.Range(0.f, static_cast<float>(W));
-			const int32_t Count = Rng.IRange(4, 10);
-			const float Drop = Rng.Range(4.f, 40.f);
-			for (int32_t I = 0; I < Count; ++I)
-			{
-				const float Z = SampleProfile(Front, X) - Drop;
-				DrawPoplar(C, X, C.YOf(Z), C.T(Rng.Range(14.f, 19.f)), FRGB{0.27f, 0.42f, 0.3f}, FTint{HazeColor, Mist(Z, 0.36f)});
-				X += C.T(Rng.Range(6.f, 9.f));
-			}
-		}
-
-		// A few tiny hamlets with a church spire.
-		const FHouseStyle Cottage{FRGB{0.95f, 0.91f, 0.82f}, FRGB{0.74f, 0.4f, 0.3f}, false, false};
-		for (int32_t Village = 0; Village < 3; ++Village)
-		{
-			const float VX = (Village + Rng.Range(0.2f, 0.8f)) * W / 3.f;
-			const float Drop = Rng.Range(10.f, 35.f);
-			const float ChurchSlot = Rng.Range(-20.f, 20.f);
-			const float ChurchZ = SampleProfile(Front, VX + ChurchSlot) - Drop;
-			DrawChurch(C, VX + ChurchSlot, C.YOf(ChurchZ), C.T(16.f), FTint{HazeColor, Mist(ChurchZ, 0.32f)}, false);
-			const int32_t Houses = Rng.IRange(4, 8);
-			for (int32_t I = 0; I < Houses; ++I)
-			{
-				const float HX = VX + Rng.Range(-50.f, 50.f);
-				const float HZ = SampleProfile(Front, HX) - Drop - Rng.Range(-4.f, 10.f);
-				DrawHouse(C, HX, C.YOf(HZ), C.T(Rng.Range(8.f, 12.f)), C.T(Rng.Range(4.f, 6.f)), Cottage, FTint{HazeColor, Mist(HZ, 0.32f)}, false);
-			}
-		}
+		Woods(Front, 170, FRGB{0.27f, 0.44f, 0.33f}, FRGB{0.19f, 0.35f, 0.27f}, 0.34f);
 	}
 
-	enum class EField : int32_t
-	{
-		Wheat,
-		YoungCrop,
-		Pasture,
-		Plowed,
-		Rapeseed,
-		Lavender,
-		Stubble,
-		Sunflower
-	};
-
-	struct FFieldLook
-	{
-		FRGB Base;
-		FRGB Row;
-		float RowAmount;
-		float RowSpacing;
-		float Mottle;
-	};
-
-	FFieldLook GetFieldLook(EField Field)
-	{
-		switch (Field)
-		{
-		case EField::Wheat: return FFieldLook{FRGB{0.91f, 0.78f, 0.4f}, FRGB{0.8f, 0.63f, 0.28f}, 0.35f, 5.f, 0.08f};
-		case EField::YoungCrop: return FFieldLook{FRGB{0.6f, 0.77f, 0.33f}, FRGB{0.44f, 0.6f, 0.24f}, 0.5f, 4.f, 0.05f};
-		case EField::Pasture: return FFieldLook{FRGB{0.45f, 0.67f, 0.28f}, FRGB{0.45f, 0.67f, 0.28f}, 0.f, 4.f, 0.13f};
-		case EField::Plowed: return FFieldLook{FRGB{0.6f, 0.45f, 0.29f}, FRGB{0.41f, 0.3f, 0.19f}, 0.7f, 3.5f, 0.06f};
-		case EField::Rapeseed: return FFieldLook{FRGB{0.98f, 0.88f, 0.26f}, FRGB{0.85f, 0.75f, 0.18f}, 0.25f, 5.f, 0.06f};
-		case EField::Lavender: return FFieldLook{FRGB{0.66f, 0.55f, 0.82f}, FRGB{0.42f, 0.52f, 0.32f}, 0.55f, 4.5f, 0.05f};
-		case EField::Stubble: return FFieldLook{FRGB{0.88f, 0.81f, 0.56f}, FRGB{0.76f, 0.67f, 0.42f}, 0.4f, 6.f, 0.06f};
-		default: return FFieldLook{FRGB{0.97f, 0.79f, 0.16f}, FRGB{0.5f, 0.42f, 0.14f}, 0.3f, 3.f, 0.16f};
-		}
-	}
-
-	EField PickField(uint32_t H)
-	{
-		const float V = ToUnit(H);
-		if (V < 0.2f) return EField::Wheat;
-		if (V < 0.37f) return EField::YoungCrop;
-		if (V < 0.55f) return EField::Pasture;
-		if (V < 0.67f) return EField::Plowed;
-		if (V < 0.75f) return EField::Rapeseed;
-		if (V < 0.81f) return EField::Lavender;
-		if (V < 0.92f) return EField::Stubble;
-		return EField::Sunflower;
-	}
-
-	void PaintFarmland(FCanvas& C, uint32_t Seed)
+	/** Far wood: a rolling grassy slope scattered with small trees, with sunny glades, fading into haze at the crest. */
+	void PaintFarWood(FCanvas& C, uint32_t Seed)
 	{
 		FRng Rng(Seed, 31);
 		const int32_t W = C.W;
@@ -1305,250 +1231,55 @@ namespace
 			const float Z = 396.f + 44.f * Signed(Fbm1(U, 3, 2, Seed ^ 0x51u)) + 14.f * Signed(Fbm1(U, 17, 2, Seed ^ 0x52u));
 			return std::min(448.f, std::max(350.f, Z));
 		});
-
-		// Field bands follow the hill's contour; the bands get taller towards the viewer.
-		static const float Bounds[] = {0.f, 10.f, 23.f, 40.f, 62.f, 90.f, 124.f, 165.f, 214.f, 272.f, 340.f, 420.f, 520.f, 640.f};
-		const int32_t NumBands = static_cast<int32_t>(sizeof(Bounds) / sizeof(Bounds[0])) - 1;
-		struct FCut
-		{
-			float X;
-			float Slant;
-			bool bHedge;
-		};
-		std::vector<std::vector<FCut>> Cuts(static_cast<size_t>(NumBands));
-		for (int32_t Band = 0; Band < NumBands; ++Band)
-		{
-			float X = Rng.Range(0.f, 150.f);
-			const float Wide = Lerp(1.f, 1.6f, static_cast<float>(Band) / NumBands);
-			while (X < W - 60.f)
-			{
-				Cuts[static_cast<size_t>(Band)].push_back(FCut{X, Rng.Range(-0.8f, 0.8f), Rng.Chance(0.75f)});
-				X += C.T(Rng.Range(130.f, 380.f) * Wide);
-			}
-		}
-
-		const FNoiseField Mottle(C.T(22.f), C.T(9.f), W, 3, Seed ^ 0x53u);
-		const FNoiseField Grain(C.T(3.f), C.T(2.f), W, 1, Seed ^ 0x54u);
-		const FNoiseField HedgeBump(C.T(6.f), C.T(4.f), W, 2, Seed ^ 0x55u);
-		auto Wobble = [&](float X) { return 5.f * Signed(Fbm1((X + 0.5f) / W, 37, 2, Seed ^ 0x56u)); };
-		const FRGB Hedge{0.22f, 0.38f, 0.17f};
+		const FNoiseField Glades(C.T(160.f), C.T(40.f), W, 3, Seed ^ 0x53u);
+		const FNoiseField Mottle(C.T(22.f), C.T(9.f), W, 3, Seed ^ 0x54u);
+		const FNoiseField Grain(C.T(3.f), C.T(2.f), W, 1, Seed ^ 0x55u);
+		const FRGB Sunlit{0.58f, 0.74f, 0.33f};
+		const FRGB Shade{0.3f, 0.5f, 0.24f};
+		auto HazeAt = [](float Depth) { return 0.1f + 0.26f * SmoothStep(200.f, 0.f, Depth); };
 
 		FillBelowProfile(C, Ridge, [&](int32_t X, int32_t Y, float Depth, float&)
 		{
-			const float D = Depth + Wobble(static_cast<float>(X));
-			int32_t Band = 0;
-			while (Band < NumBands - 1 && D >= Bounds[Band + 1])
-			{
-				++Band;
-			}
-			const float InBand = D - Bounds[Band];
-			const std::vector<FCut>& BandCuts = Cuts[static_cast<size_t>(Band)];
-
-			// The field is the segment that starts at the nearest cut to the left.
-			int32_t Segment = 0;
-			float LeftDist = 1e9f;
-			float RightDist = 1e9f;
-			bool bLeftHedge = false;
-			bool bRightHedge = false;
-			for (int32_t I = 0; I < static_cast<int32_t>(BandCuts.size()); ++I)
-			{
-				const float CutX = BandCuts[static_cast<size_t>(I)].X + BandCuts[static_cast<size_t>(I)].Slant * C.T(InBand);
-				float ToLeft = std::fmod(X + 0.5f - CutX, static_cast<float>(W));
-				ToLeft = ToLeft < 0.f ? ToLeft + W : ToLeft;
-				const float ToRight = W - ToLeft;
-				if (ToLeft < LeftDist)
-				{
-					LeftDist = ToLeft;
-					Segment = I;
-					bLeftHedge = BandCuts[static_cast<size_t>(I)].bHedge;
-				}
-				if (ToRight < RightDist)
-				{
-					RightDist = ToRight;
-					bRightHedge = BandCuts[static_cast<size_t>(I)].bHedge;
-				}
-			}
-
-			const uint32_t FieldHash = Hash3(Band, Segment, Seed ^ 0x57u);
-			const FFieldLook Look = GetFieldLook(PickField(FieldHash));
-			const float Tone = 0.94f + 0.12f * ToUnit(HashU(FieldHash));
-			const bool bContour = (FieldHash & 3u) != 0u;
-			const float Angle = (ToUnit(HashU(FieldHash ^ 0x9u)) - 0.5f) * 2.4f;
-			const float RowCoord = bContour ? InBand / (Look.RowSpacing * (0.6f + 0.02f * D)) : (X / C.D * std::cos(Angle) + InBand * 3.f * std::sin(Angle)) / Look.RowSpacing;
-			const float Rows = SmoothStep(0.25f, 0.85f, 0.5f + 0.5f * std::sin(Tau * RowCoord));
-			FRGB Col = Mul(Mix(Look.Base, Look.Row, Look.RowAmount * Rows), Tone);
-			Col = Mul(Col, 1.f - Look.Mottle + 2.f * Look.Mottle * Mottle(static_cast<float>(X), static_cast<float>(Y)));
-			Col = Mul(Col, 0.97f + 0.06f * Grain(static_cast<float>(X), static_cast<float>(Y)));
-
-			// Hedgerows along the contour and between fields, with a soft shadow under them.
-			const float HedgeHalf = (1.1f + D * 0.012f) * (0.6f + 0.8f * HedgeBump(static_cast<float>(X), static_cast<float>(Y)));
-			const float SideHalf = 0.7f + D * 0.008f;
-			if (Band > 0 && InBand < HedgeHalf)
-			{
-				Col = Mul(Hedge, 0.85f + 0.3f * HedgeBump(X * 2.f, Y * 2.f));
-			}
-			else if ((bLeftHedge && LeftDist < C.T(SideHalf)) || (bRightHedge && RightDist < C.T(SideHalf)))
-			{
-				Col = Mul(Hedge, 0.9f);
-			}
-			else if (Band > 0 && InBand < HedgeHalf + 2.f + D * 0.01f)
-			{
-				Col = Mul(Col, 0.82f);
-			}
-			Col = Mix(Col, FRGB{0.6f, 0.66f, 0.4f}, 0.14f);
-			const float Haze = 0.1f + 0.26f * SmoothStep(200.f, 0.f, Depth);
-			return Mix(Col, HazeColor, Haze);
+			const float FX = static_cast<float>(X);
+			const float FY = static_cast<float>(Y);
+			FRGB Col = Mix(Shade, Sunlit, SmoothStep(0.35f, 0.65f, Glades(FX, FY)));
+			Col = Mul(Col, 0.9f + 0.2f * Mottle(FX, FY));
+			Col = Mul(Col, 0.97f + 0.06f * Grain(FX, FY));
+			return Mix(Col, HazeColor, HazeAt(Depth));
 		});
 
-		auto TintAt = [&](float Depth) { return FTint{HazeColor, 0.1f + 0.26f * SmoothStep(200.f, 0.f, Depth)}; };
+		auto TintAt = [&](float Depth) { return FTint{HazeColor, HazeAt(Depth)}; };
 		auto GroundY = [&](float X, float Depth) { return C.YOf(SampleProfile(Ridge, X) - Depth); };
 
+		// Rows of trees down the slope, growing with nearness, left out of the sunny glades and where the woodland hides them.
 		FDrawList List;
-
-		// Trees dotted along the hedgerows.
-		for (int32_t Band = 1; Band < 9; ++Band)
+		for (float Depth = 2.f; Depth < 330.f; Depth += Rng.Range(14.f, 26.f))
 		{
-			float X = Rng.Range(0.f, 80.f);
+			float X = Rng.Range(0.f, C.T(150.f));
 			while (X < W)
 			{
-				const float Depth = Bounds[Band] - Wobble(X);
-				const float R = C.T(3.f + Depth * 0.035f) * Rng.Range(0.8f, 1.25f);
-				const uint32_t TreeSeed = Rng.Next();
 				const float TX = X;
-				List.Add(Depth, [&C, TreeSeed, TX, Depth, R, &GroundY, &TintAt]()
+				const float TD = Depth + Rng.Range(-5.f, 5.f);
+				const float BaseZ = SampleProfile(Ridge, TX) - TD;
+				const float R = C.T(TreeSizeAt(BaseZ)) * Rng.Range(0.8f, 1.25f);
+				const uint32_t TreeSeed = Rng.Next();
+				X += std::max(C.T(20.f), R * Rng.Range(3.f, 9.f));
+				if (BaseZ < 100.f || (Glades(TX, GroundY(TX, TD)) > 0.62f && Rng.Chance(0.75f)))
+				{
+					continue;
+				}
+				List.Add(TD, [&C, TX, TD, R, TreeSeed, &GroundY, &TintAt]()
 				{
 					FRng TreeRng(TreeSeed, 1);
-					DrawRoundTree(C, TreeRng, TX, GroundY(TX, Depth) + 1.f, R, R * 0.5f, FRGB{0.3f, 0.5f, 0.22f}, TintAt(Depth), true);
+					DrawWoodTree(C, TreeRng, TX, GroundY(TX, TD) + 1.f, R, TintAt(TD));
 				});
-				X += C.T(Rng.Range(40.f, 260.f));
-			}
-		}
-
-		// Round bales in some of the nearer fields.
-		for (int32_t I = 0; I < 5; ++I)
-		{
-			const float X = Rng.Range(0.f, static_cast<float>(W));
-			const float Depth = Rng.Range(140.f, 330.f);
-			const int32_t Bales = Rng.IRange(3, 7);
-			for (int32_t B = 0; B < Bales; ++B)
-			{
-				const float BX = X + Rng.Range(-60.f, 60.f);
-				const float BD = Depth + Rng.Range(-20.f, 20.f);
-				const float R = C.T(3.5f + BD * 0.012f);
-				List.Add(BD, [&C, BX, BD, R, &GroundY, &TintAt]() { DrawHayBale(C, BX, GroundY(BX, BD), R, TintAt(BD)); });
-			}
-		}
-
-		// Landmarks on the crest, one per slot.
-		enum class ESlot : int32_t { Windmill, Church, Farm, Poplars, Trees, Silos, Empty };
-		const ESlot Slots[] = {ESlot::Windmill, ESlot::Trees, ESlot::Farm, ESlot::Poplars, ESlot::Trees, ESlot::Church, ESlot::Empty, ESlot::Trees,
-			ESlot::Silos, ESlot::Poplars, ESlot::Trees, ESlot::Farm, ESlot::Empty, ESlot::Trees};
-		const int32_t NumSlots = static_cast<int32_t>(sizeof(Slots) / sizeof(Slots[0]));
-		const float SlotW = static_cast<float>(W) / NumSlots;
-		const FHouseStyle Farmhouse{FRGB{0.96f, 0.92f, 0.84f}, FRGB{0.72f, 0.33f, 0.24f}, true, false};
-		const FHouseStyle Barn{FRGB{0.68f, 0.2f, 0.16f}, FRGB{0.33f, 0.3f, 0.3f}, false, true};
-		for (int32_t Slot = 0; Slot < NumSlots; ++Slot)
-		{
-			const float X = (Slot + Rng.Range(0.3f, 0.7f)) * SlotW;
-			const uint32_t ItemSeed = Rng.Next();
-			switch (Slots[Slot])
-			{
-			case ESlot::Windmill:
-			{
-				const float H = C.T(62.f);
-				const float Base = C.YOf(MinProfile(Ridge, X - H * 0.2f, X + H * 0.2f) - 4.f);
-				const float Angle = Rng.Range(0.f, Tau);
-				List.Add(4.f, [&C, X, Base, H, Angle, &TintAt]() { DrawWindmill(C, X, Base, H, Angle, TintAt(4.f), true); });
-				break;
-			}
-			case ESlot::Church:
-			{
-				const float S = C.T(48.f);
-				const float Base = C.YOf(MinProfile(Ridge, X - S * 0.5f, X + S * 0.8f) - 4.f);
-				List.Add(4.f, [&C, X, Base, S, &TintAt]() { DrawChurch(C, X, Base, S, TintAt(4.f), true); });
-				for (int32_t I = 0; I < 4; ++I)
-				{
-					const float HX = X + C.T(Rng.Range(50.f, 120.f)) * (Rng.Chance(0.5f) ? 1.f : -1.f);
-					const float HW = C.T(Rng.Range(22.f, 32.f));
-					const float HBase = C.YOf(MinProfile(Ridge, HX - HW * 0.5f, HX + HW * 0.5f) - Rng.Range(4.f, 14.f));
-					List.Add(6.f, [&C, HX, HBase, HW, Farmhouse, &TintAt]() { DrawHouse(C, HX, HBase, HW, HW * 0.48f, Farmhouse, TintAt(6.f), true); });
-				}
-				break;
-			}
-			case ESlot::Farm:
-			{
-				const float HW = C.T(Rng.Range(32.f, 40.f));
-				const float Base = C.YOf(MinProfile(Ridge, X - HW, X + HW * 1.6f) - 6.f);
-				List.Add(6.f, [&C, X, Base, HW, Farmhouse, Barn, &TintAt]()
-				{
-					DrawHouse(C, X + HW * 1.15f, Base + 1.f, HW * 1.25f, HW * 0.62f, Barn, TintAt(6.f), true);
-					DrawHouse(C, X, Base, HW, HW * 0.48f, Farmhouse, TintAt(6.f), true);
-				});
-				List.Add(3.f, [&C, ItemSeed, X, Base, HW, &TintAt]()
-				{
-					FRng TreeRng(ItemSeed, 2);
-					DrawRoundTree(C, TreeRng, X - HW * 0.9f, Base, HW * 0.5f, HW * 0.35f, FRGB{0.3f, 0.5f, 0.21f}, TintAt(3.f), true);
-				});
-				break;
-			}
-			case ESlot::Silos:
-			{
-				const float SW = C.T(10.f);
-				const float Base = C.YOf(MinProfile(Ridge, X - SW * 3.f, X + SW * 3.f) - 5.f);
-				List.Add(5.f, [&C, X, Base, SW, Barn, &TintAt]()
-				{
-					DrawHouse(C, X + SW * 3.2f, Base + 1.f, SW * 4.2f, SW * 2.1f, Barn, TintAt(5.f), true);
-					DrawSilo(C, X, Base, SW, SW * 3.6f, TintAt(5.f), true);
-					DrawSilo(C, X + SW * 1.15f, Base, SW * 0.9f, SW * 3.f, TintAt(5.f), false);
-				});
-				break;
-			}
-			case ESlot::Poplars:
-			{
-				const int32_t Count = Rng.IRange(5, 9);
-				for (int32_t I = 0; I < Count; ++I)
-				{
-					const float PX = X + (I - Count * 0.5f) * C.T(Rng.Range(11.f, 14.f));
-					const float H = C.T(Rng.Range(38.f, 55.f));
-					const float Base = C.YOf(SampleProfile(Ridge, PX) - 3.f);
-					List.Add(2.f, [&C, PX, Base, H, &TintAt]() { DrawPoplar(C, PX, Base, H, FRGB{0.24f, 0.42f, 0.2f}, TintAt(2.f)); });
-				}
-				break;
-			}
-			case ESlot::Trees:
-			{
-				const int32_t Count = Rng.IRange(2, 5);
-				for (int32_t I = 0; I < Count; ++I)
-				{
-					const float TX = X + Rng.Range(-0.35f, 0.35f) * SlotW;
-					const float R = C.T(Rng.Range(9.f, 16.f));
-					const float Drop = Rng.Range(1.f, 10.f);
-					const float Base = C.YOf(SampleProfile(Ridge, TX) - Drop);
-					const bool bConifer = Rng.Chance(0.2f);
-					const uint32_t TreeSeed = Rng.Next();
-					List.Add(Drop, [&C, TX, Base, R, Drop, bConifer, TreeSeed, &TintAt]()
-					{
-						if (bConifer)
-						{
-							DrawConifer(C, TX, Base, R * 3.2f, FRGB{0.2f, 0.38f, 0.24f}, TintAt(Drop));
-						}
-						else
-						{
-							FRng TreeRng(TreeSeed, 3);
-							DrawRoundTree(C, TreeRng, TX, Base, R, R * 0.7f, FRGB{0.31f, 0.52f, 0.22f}, TintAt(Drop), true);
-						}
-					});
-				}
-				break;
-			}
-			default:
-				break;
 			}
 		}
 		List.Flush();
 	}
 
-	void PaintMeadow(FCanvas& C, uint32_t Seed)
+	/** Woodland: a grassy slope with dappled light, trees scattered all the way down it, ferns and an old wall. */
+	void PaintWoodland(FCanvas& C, uint32_t Seed)
 	{
 		FRng Rng(Seed, 41);
 		const int32_t W = C.W;
@@ -1560,61 +1291,35 @@ namespace
 		const FNoiseField Big(C.T(170.f), C.T(60.f), W, 3, Seed ^ 0x63u);
 		const FNoiseField Medium(C.T(26.f), C.T(12.f), W, 2, Seed ^ 0x64u);
 		const FNoiseField Blades(C.T(2.5f), C.T(9.f), W, 2, Seed ^ 0x65u);
-		const FRGB Light{0.62f, 0.8f, 0.34f};
-		const FRGB Mid{0.43f, 0.67f, 0.24f};
-		const FRGB Deep{0.31f, 0.54f, 0.19f};
+		const FNoiseField Dapple(C.T(60.f), C.T(22.f), W, 2, Seed ^ 0x66u);
+		const FRGB Light{0.6f, 0.78f, 0.33f};
+		const FRGB Mid{0.41f, 0.64f, 0.23f};
+		const FRGB Deep{0.29f, 0.51f, 0.18f};
 
 		FillBelowProfile(C, Ridge, [&](int32_t X, int32_t Y, float Depth, float&)
 		{
+			const float FX = static_cast<float>(X);
+			const float FY = static_cast<float>(Y);
 			FRGB Col = Mix(Light, Mid, SmoothStep(0.f, 320.f, Depth));
 			Col = Mix(Col, Deep, SmoothStep(320.f, 900.f, Depth) * 0.8f);
-			Col = Mul(Col, 0.86f + 0.28f * Big(static_cast<float>(X), static_cast<float>(Y)));
-			Col = Mul(Col, 0.95f + 0.1f * Medium(static_cast<float>(X), static_cast<float>(Y)));
-			Col = Mul(Col, 0.96f + 0.08f * Blades(static_cast<float>(X), static_cast<float>(Y)));
+			Col = Mul(Col, 0.86f + 0.28f * Big(FX, FY));
+			Col = Mul(Col, 0.95f + 0.1f * Medium(FX, FY));
+			Col = Mul(Col, 0.96f + 0.08f * Blades(FX, FY));
+			// Sun breaking through the canopy in patches.
+			Col = Mul(Col, 0.88f + 0.24f * SmoothStep(0.45f, 0.7f, Dapple(FX, FY)));
 			Col = Mix(Col, Lighten(Light, 0.2f), SmoothStep(5.f, 0.f, Depth) * 0.5f);
 			return Mix(Col, HazeColor, 0.1f * SmoothStep(120.f, 0.f, Depth));
 		});
 
 		auto GroundY = [&](float X, float Depth) { return C.YOf(SampleProfile(Ridge, X) - Depth); };
 		auto TintAt = [](float Depth) { return FTint{HazeColor, 0.1f * SmoothStep(120.f, 0.f, Depth)}; };
-		auto Nearness = [](float Depth) { return 1.f + Depth * 0.0045f; };
-
-		// A mown hay field on the slope: bounded by contour lines top and bottom, slanted sides.
-		const float BaleX = Rng.Range(0.f, static_cast<float>(W));
-		const float FieldTop = Rng.Range(110.f, 140.f);
-		const float FieldBottom = FieldTop + Rng.Range(90.f, 120.f);
-		const float FieldHalf = C.T(Rng.Range(200.f, 260.f));
-		{
-			const float Slant = Rng.Range(-0.5f, 0.5f);
-			const float RowAngle = Rng.Range(0.3f, 1.1f);
-			const FRGB Stubble{0.86f, 0.8f, 0.5f};
-			const float Y0 = C.YOf(400.f);
-			ForBox(C, BaleX - FieldHalf - C.T(80.f), Y0, BaleX + FieldHalf + C.T(80.f), static_cast<float>(C.H), [&](int32_t X, int32_t Y, float SX, float SY)
-			{
-				const float Depth = SampleProfile(Ridge, SX) - C.ZOf(SY);
-				const float Along = Clamp01((Depth - FieldTop) / (FieldBottom - FieldTop));
-				const float Left = BaleX - FieldHalf + Slant * C.T(Depth - FieldTop);
-				const float Right = BaleX + FieldHalf + Slant * C.T(Depth - FieldTop);
-				const float Cov = Clamp01(Depth - FieldTop + 0.5f) * Clamp01(FieldBottom - Depth + 0.5f) * Clamp01(SX - Left + 0.5f) * Clamp01(Right - SX + 0.5f);
-				if (Cov <= 0.f)
-				{
-					return;
-				}
-				const float Rows = 0.5f + 0.5f * std::sin((SX * std::cos(RowAngle) + C.T(Depth) * 2.5f * std::sin(RowAngle)) / C.T(3.5f + Along * 3.f));
-				C.Blend(X, Y, Mul(Stubble, 0.9f + 0.1f * Rows), Cov);
-			});
-		}
+		auto SizeAt = [&](float X, float Depth) { return Persp(SampleProfile(Ridge, X) - Depth); };
+		// The woods hide what stands lower than this.
+		const float HiddenBelowZ = Ground::RowGroundZ[2] + 5.f;
 
 		FDrawList List;
-		for (int32_t I = 0; I < 8; ++I)
-		{
-			const float BD = Rng.Range(FieldTop + 15.f, FieldBottom - 5.f);
-			const float BX = BaleX + Rng.Range(-0.8f, 0.8f) * FieldHalf;
-			const float R = C.T(8.f) * Nearness(BD);
-			List.Add(BD, [&C, BX, BD, R, &GroundY, &TintAt]() { DrawHayBale(C, BX, GroundY(BX, BD), R, TintAt(BD)); });
-		}
 
-		// A hedgerow of bushes along the crest, with gaps, separates the meadow from the fields behind.
+		// Undergrowth along the crest, with gaps.
 		for (float X = 0.f; X < W; X += C.T(9.f))
 		{
 			if (Fbm1((X + 0.5f) / W, 9, 2, Seed ^ 0x69u) < 0.4f)
@@ -1622,7 +1327,7 @@ namespace
 				continue;
 			}
 			const float Depth = Rng.Range(1.f, 5.f);
-			const float R = C.T(Rng.Range(7.f, 13.f));
+			const float R = C.T(Rng.Range(30.f, 50.f)) * SizeAt(X, Depth);
 			const uint32_t BushSeed = Rng.Next();
 			List.Add(Depth, [&C, X, Depth, R, BushSeed, &GroundY, &TintAt]()
 			{
@@ -1631,9 +1336,9 @@ namespace
 			});
 		}
 
-		// Dry-stone wall winding across the slope.
+		// An old dry-stone wall winding across the slope, just above the woods.
 		{
-			const float WallBase = Rng.Range(220.f, 260.f);
+			const float WallZ = HiddenBelowZ + 25.f;
 			const FRGB Stone{0.66f, 0.64f, 0.58f};
 			for (float X = 0.f; X < W; X += C.T(4.f))
 			{
@@ -1642,9 +1347,10 @@ namespace
 				{
 					continue;
 				}
-				const float Depth = WallBase + 30.f * Signed(Fbm1(U, 2, 2, Seed ^ 0x68u));
+				const float Depth = std::max(4.f, SampleProfile(Ridge, X) - WallZ - 15.f * Signed(Fbm1(U, 2, 2, Seed ^ 0x68u)));
 				const float Base = GroundY(X, Depth);
-				const float S = Nearness(Depth);
+				// Courses 3 units apart are about a twentieth of a horse at the nearest row.
+				const float S = 11.f * SizeAt(X, Depth);
 				const uint32_t StoneSeed = Rng.Next();
 				List.Add(Depth, [&C, X, Base, S, Stone, StoneSeed]()
 				{
@@ -1663,172 +1369,42 @@ namespace
 			}
 		}
 
-		// The farm: house, barn and silo with a track running down the hill.
-		const float FarmX = std::fmod(BaleX + W * 0.5f, static_cast<float>(W));
+		// Trees scattered down the slope, a row at a time, more widely spaced than in the far wood.
+		for (float Depth = 0.f; Depth < 160.f; Depth += Rng.Range(28.f, 45.f))
 		{
-			const float FarmDepth = 34.f;
-			const float HouseW = C.T(92.f);
-			const float Base = C.YOf(MinProfile(Ridge, FarmX - HouseW * 0.6f, FarmX + HouseW * 2.3f) - FarmDepth);
-			const FHouseStyle Farmhouse{FRGB{0.97f, 0.93f, 0.84f}, FRGB{0.74f, 0.32f, 0.22f}, true, false};
-			const FHouseStyle Barn{FRGB{0.7f, 0.19f, 0.15f}, FRGB{0.35f, 0.32f, 0.33f}, false, true};
-
-			// Track: quadratic curve from the farmyard to the bottom of the slope.
-			const float P0X = FarmX + HouseW * 0.6f;
-			const float P0D = FarmDepth + 4.f;
-			const float P1X = FarmX + HouseW * 2.6f;
-			const float P1D = 220.f;
-			const float P2X = FarmX + HouseW * 0.2f;
-			const float P2D = 520.f;
-			for (int32_t Pass = 0; Pass < 3; ++Pass)
+			float X = Rng.Range(0.f, C.T(300.f));
+			while (X < W)
 			{
-				float PrevX = P0X;
-				float PrevY = GroundY(P0X, P0D);
-				for (int32_t I = 1; I <= 48; ++I)
-				{
-					const float T = I / 48.f;
-					const float A = (1.f - T) * (1.f - T);
-					const float B = 2.f * (1.f - T) * T;
-					const float CT = T * T;
-					const float PX = A * P0X + B * P1X + CT * P2X;
-					const float PD = A * P0D + B * P1D + CT * P2D;
-					const float PY = GroundY(PX, PD);
-					const float R = C.T(4.f + PD * 0.03f);
-					if (Pass == 0)
-					{
-						FillCapsule(C, PrevX, PrevY, PX, PY, R + 1.5f, R + 1.5f, FRGB{0.5f, 0.45f, 0.3f}, 0.5f);
-					}
-					else if (Pass == 1)
-					{
-						FillCapsule(C, PrevX, PrevY, PX, PY, R, R, FRGB{0.8f, 0.7f, 0.5f});
-					}
-					else
-					{
-						FillCapsule(C, PrevX, PrevY, PX, PY, R * 0.16f, R * 0.16f, FRGB{0.5f, 0.66f, 0.3f}, 0.9f);
-					}
-					PrevX = PX;
-					PrevY = PY;
-				}
-			}
-
-			List.Add(FarmDepth, [&C, Base, HouseW, Farmhouse, Barn, &TintAt, FarmX, FarmDepth]()
-			{
-				DrawSilo(C, FarmX + HouseW * 2.55f, Base, HouseW * 0.22f, HouseW * 0.85f, TintAt(FarmDepth), true);
-				DrawHouse(C, FarmX + HouseW * 1.55f, Base + 1.f, HouseW * 1.15f, HouseW * 0.6f, Barn, TintAt(FarmDepth), true);
-				DrawHouse(C, FarmX, Base, HouseW, HouseW * 0.46f, Farmhouse, TintAt(FarmDepth), true);
-			});
-			for (int32_t I = 0; I < 2; ++I)
-			{
-				const float TX = FarmX - HouseW * (0.75f + 0.45f * I);
-				const float R = C.T(Rng.Range(30.f, 40.f));
+				const float TX = X;
+				const float TD = Depth + Rng.Range(-8.f, 8.f);
+				const float BaseZ = SampleProfile(Ridge, TX) - TD;
+				const float R = C.T(TreeSizeAt(BaseZ)) * Rng.Range(0.8f, 1.25f);
 				const uint32_t TreeSeed = Rng.Next();
-				List.Add(FarmDepth - 1.f, [&C, TX, Base, R, TreeSeed, &TintAt, FarmDepth]()
+				X += R * Rng.Range(4.f, 10.f);
+				if (BaseZ < HiddenBelowZ)
 				{
-					FRng TreeRng(TreeSeed, 5);
-					DrawRoundTree(C, TreeRng, TX, Base, R, R * 0.8f, FRGB{0.33f, 0.55f, 0.22f}, TintAt(FarmDepth), true);
-				});
-			}
-		}
-
-		// Orchard rows on the slope.
-		{
-			const float OrchardX = std::fmod(FarmX + W * 0.25f + Rng.Range(-100.f, 100.f), static_cast<float>(W));
-			const float RowDepths[] = {70.f, 98.f, 132.f};
-			for (int32_t Row = 0; Row < 3; ++Row)
-			{
-				const float Depth = RowDepths[Row];
-				const float S = Nearness(Depth);
-				for (int32_t I = 0; I < 9; ++I)
-				{
-					const float TX = OrchardX + (I - 4) * C.T(34.f) * S + Row * C.T(12.f);
-					const float R = C.T(10.f) * S * Rng.Range(0.9f, 1.1f);
-					const uint32_t TreeSeed = Rng.Next();
-					List.Add(Depth, [&C, TX, Depth, R, TreeSeed, &GroundY, &TintAt]()
-					{
-						FRng TreeRng(TreeSeed, 6);
-						const float Base = GroundY(TX, Depth);
-						DrawRoundTree(C, TreeRng, TX, Base, R, R * 0.6f, FRGB{0.36f, 0.58f, 0.23f}, TintAt(Depth), true);
-						for (int32_t Fruit = 0; Fruit < 7; ++Fruit)
-						{
-							const float A = TreeRng.Range(0.f, Tau);
-							const float Dist = TreeRng.Range(0.2f, 0.8f) * R;
-							FillCircle(C, TX + std::cos(A) * Dist, Base - R * 0.6f - R * 0.55f + std::sin(A) * Dist * 0.8f, std::max(0.6f, R * 0.09f), FRGB{0.88f, 0.22f, 0.14f});
-						}
-					});
+					continue;
 				}
-			}
-		}
-
-		// Grazing sheep and cows.
-		for (int32_t Herd = 0; Herd < 2; ++Herd)
-		{
-			const float HX = Rng.Range(0.f, static_cast<float>(W));
-			const bool bSheep = Herd == 0;
-			const int32_t Count = bSheep ? Rng.IRange(9, 14) : Rng.IRange(4, 6);
-			for (int32_t I = 0; I < Count; ++I)
-			{
-				const float AX = HX + C.T(Rng.Range(-160.f, 160.f));
-				const float AD = Rng.Range(150.f, 340.f);
-				const float Size = C.T(bSheep ? 15.f : 24.f) * Nearness(AD);
-				const bool bLeft = Rng.Chance(0.5f);
-				const uint32_t AnimalSeed = Rng.Next();
-				List.Add(AD, [&C, AX, AD, Size, bLeft, bSheep, AnimalSeed, &GroundY]()
+				List.Add(TD, [&C, TX, TD, R, TreeSeed, &GroundY, &TintAt]()
 				{
-					FRng AnimalRng(AnimalSeed, 7);
-					if (bSheep)
-					{
-						DrawSheep(C, AnimalRng, AX, GroundY(AX, AD), Size, bLeft, FTint{});
-					}
-					else
-					{
-						DrawCow(C, AnimalRng, AX, GroundY(AX, AD), Size, bLeft, FTint{});
-					}
+					FRng TreeRng(TreeSeed, 8);
+					DrawWoodTree(C, TreeRng, TX, GroundY(TX, TD), R, TintAt(TD));
 				});
 			}
 		}
 
-		// Clumps of big trees on the crest, plus a few lone trees down the slope.
-		for (int32_t Group = 0; Group < 9; ++Group)
+		// Ferns on the woodland floor.
+		for (int32_t I = 0; I < 140; ++I)
 		{
-			const float GX = (Group + Rng.Range(0.2f, 0.8f)) * W / 9.f;
-			if (std::abs(GX - FarmX) < C.T(160.f))
+			const float X = Rng.Range(0.f, static_cast<float>(W));
+			const float Depth = Rng.Range(10.f, 160.f);
+			const float Size = C.T(Rng.Range(22.f, 30.f)) * SizeAt(X, Depth);
+			const float Shade = Rng.Range(0.9f, 1.05f);
+			const uint32_t FernSeed = Rng.Next();
+			List.Add(Depth, [&C, X, Depth, Size, Shade, FernSeed, &GroundY]()
 			{
-				continue;
-			}
-			const int32_t Count = Rng.IRange(1, 4);
-			for (int32_t I = 0; I < Count; ++I)
-			{
-				const float TX = GX + C.T(Rng.Range(-70.f, 70.f));
-				const float Depth = Rng.Range(0.f, 22.f);
-				const float R = C.T(Rng.Range(28.f, 44.f));
-				const bool bConifer = Rng.Chance(0.25f);
-				const uint32_t TreeSeed = Rng.Next();
-				const FRGB Leaf = Rng.Chance(0.15f) ? FRGB{0.48f, 0.58f, 0.2f} : FRGB{0.3f, 0.52f, 0.2f};
-				List.Add(Depth, [&C, TX, Depth, R, bConifer, TreeSeed, Leaf, &GroundY, &TintAt]()
-				{
-					const float Base = GroundY(TX, Depth);
-					if (bConifer)
-					{
-						DrawGroundShadow(C, TX, Base, R * 1.1f, TintAt(Depth));
-						DrawConifer(C, TX, Base, R * 3.4f, FRGB{0.18f, 0.37f, 0.22f}, TintAt(Depth));
-					}
-					else
-					{
-						FRng TreeRng(TreeSeed, 8);
-						DrawRoundTree(C, TreeRng, TX, Base, R, R * 0.9f, Leaf, TintAt(Depth), true);
-					}
-				});
-			}
-		}
-		for (int32_t I = 0; I < 3; ++I)
-		{
-			const float TX = Rng.Range(0.f, static_cast<float>(W));
-			const float Depth = Rng.Range(170.f, 300.f);
-			const float R = C.T(Rng.Range(44.f, 58.f)) * Nearness(Depth) * 0.85f;
-			const uint32_t TreeSeed = Rng.Next();
-			List.Add(Depth, [&C, TX, Depth, R, TreeSeed, &GroundY]()
-			{
-				FRng TreeRng(TreeSeed, 9);
-				DrawRoundTree(C, TreeRng, TX, GroundY(TX, Depth), R, R * 0.85f, FRGB{0.3f, 0.53f, 0.2f}, FTint{}, true);
+				FRng FernRng(FernSeed, 12);
+				PaintFern(C, FernRng, X, GroundY(X, Depth), Size, Shade);
 			});
 		}
 		List.Flush();
@@ -1840,8 +1416,9 @@ namespace
 		const int32_t W = C.W;
 		const std::vector<float> Ridge = MakeProfile(W, [&](float U)
 		{
-			const float Z = -232.f + 20.f * Signed(Fbm1(U, 3, 2, Seed ^ 0x71u)) + 8.f * Signed(Fbm1(U, 19, 2, Seed ^ 0x72u));
-			return std::min(-205.f, std::max(-262.f, Z));
+			const float Crest = Ground::RowGroundZ[0] - 12.f;
+			const float Z = Crest + 14.f * Signed(Fbm1(U, 3, 2, Seed ^ 0x71u)) + 6.f * Signed(Fbm1(U, 19, 2, Seed ^ 0x72u));
+			return std::min(Crest + 20.f, std::max(Crest - 22.f, Z));
 		});
 		const FNoiseField Big(C.T(240.f), C.T(110.f), W, 3, Seed ^ 0x73u);
 		const FNoiseField Medium(C.T(40.f), C.T(22.f), W, 2, Seed ^ 0x74u);
@@ -1925,73 +1502,6 @@ namespace
 			}
 		}
 
-		// Post-and-rail fence just below the crest.
-		{
-			const float FenceDepth = 62.f;
-			const int32_t Posts = 28;
-			const float Spacing = static_cast<float>(W) / Posts;
-			const float PostH = C.T(74.f);
-			const float PostW = C.T(9.f);
-			struct FPost
-			{
-				float X, Base, Top, Tilt;
-			};
-			std::vector<FPost> PostList;
-			for (int32_t I = 0; I <= Posts; ++I)
-			{
-				FRng PostRng(Seed, 100 + static_cast<uint32_t>(I % Posts));
-				const float X = I * Spacing + PostRng.Range(-0.1f, 0.1f) * Spacing;
-				const float Base = GroundY(X, FenceDepth);
-				const float H = PostH * PostRng.Range(0.95f, 1.05f);
-				PostList.push_back(FPost{X, Base, Base - H, PostRng.Range(-0.05f, 0.05f)});
-			}
-			for (int32_t I = 0; I < Posts; ++I)
-			{
-				const FPost& P = PostList[static_cast<size_t>(I)];
-				const float TopX = P.X + P.Tilt * PostH;
-				DrawGroundShadow(C, P.X, P.Base, PostW * 2.f, FTint{}, 0.3f);
-				FillPolygon(C, {{P.X - PostW * 0.5f, P.Base + 1.f}, {TopX - PostW * 0.45f, P.Top + PostW * 0.15f}, {TopX + PostW * 0.45f, P.Top - PostW * 0.15f}, {P.X + PostW * 0.5f, P.Base + 1.f}}, WoodDark);
-				FillPolygon(C, {{P.X - PostW * 0.5f, P.Base + 1.f}, {TopX - PostW * 0.45f, P.Top + PostW * 0.15f}, {TopX - PostW * 0.05f, P.Top + PostW * 0.03f}, {P.X - PostW * 0.08f, P.Base + 1.f}}, WoodMid);
-				FillPolygon(C, {{TopX - PostW * 0.45f, P.Top + PostW * 0.15f}, {TopX + PostW * 0.45f, P.Top - PostW * 0.15f}, {TopX + PostW * 0.45f, P.Top + PostW * 0.1f}, {TopX - PostW * 0.45f, P.Top + PostW * 0.4f}}, WoodLight);
-				FillCapsule(C, TopX - PostW * 0.25f, P.Top + PostW * 0.8f, P.X - PostW * 0.25f, P.Base - PostW * 0.5f, 0.4f, 0.4f, WoodLight, 0.35f);
-			}
-			const float RailR = C.T(3.f);
-			for (int32_t I = 0; I < Posts; ++I)
-			{
-				const FPost& A = PostList[static_cast<size_t>(I)];
-				const FPost& B = PostList[static_cast<size_t>(I + 1)];
-				for (float Height : {0.3f, 0.7f})
-				{
-					const float AY = Lerp(A.Top, A.Base, Height);
-					const float BY = Lerp(B.Top, B.Base, Height);
-					const float AX = A.X + A.Tilt * PostH * (1.f - Height);
-					const float BX = B.X + B.Tilt * PostH * (1.f - Height);
-					const float MX = (AX + BX) * 0.5f;
-					const float MY = (AY + BY) * 0.5f + C.T(1.5f);
-					FillCapsule(C, AX, AY + RailR * 0.6f, MX, MY + RailR * 0.6f, RailR, RailR, ShadowInk, 0.25f);
-					FillCapsule(C, MX, MY + RailR * 0.6f, BX, BY + RailR * 0.6f, RailR, RailR, ShadowInk, 0.25f);
-					FillCapsule(C, AX, AY, MX, MY, RailR, RailR, WoodDark);
-					FillCapsule(C, MX, MY, BX, BY, RailR, RailR, WoodDark);
-					FillCapsule(C, AX, AY - RailR * 0.25f, MX, MY - RailR * 0.25f, RailR * 0.6f, RailR * 0.6f, WoodMid);
-					FillCapsule(C, MX, MY - RailR * 0.25f, BX, BY - RailR * 0.25f, RailR * 0.6f, RailR * 0.6f, WoodMid);
-					FillCapsule(C, AX, AY - RailR * 0.6f, MX, MY - RailR * 0.6f, RailR * 0.2f, RailR * 0.2f, WoodLight, 0.8f);
-					FillCapsule(C, MX, MY - RailR * 0.6f, BX, BY - RailR * 0.6f, RailR * 0.2f, RailR * 0.2f, WoodLight, 0.8f);
-					FillCircle(C, AX, AY, RailR * 0.25f, FRGB{0.2f, 0.18f, 0.16f});
-				}
-			}
-			// Tufts at the foot of every post.
-			for (int32_t I = 0; I < Posts; ++I)
-			{
-				const FPost& P = PostList[static_cast<size_t>(I)];
-				for (int32_t Blade = 0; Blade < 10; ++Blade)
-				{
-					const float BX = P.X + Rng.Range(-1.4f, 1.4f) * PostW;
-					const float Len = C.T(Rng.Range(8.f, 18.f));
-					DrawBlade(C, BX, P.Base + Rng.Range(0.f, 2.f), Len, Rng.Range(-0.5f, 0.5f) * Len, C.T(0.8f), GrassColor(FenceDepth));
-				}
-			}
-		}
-
 		// Bushes along the crest, some in flower.
 		for (int32_t I = 0; I < 8; ++I)
 		{
@@ -2021,6 +1531,151 @@ namespace
 			DrawBlade(C, X + Rng.Range(-1.f, 1.f), GroundY(X, Depth) + 1.f, Len, Rng.Range(-0.55f, 0.55f) * Len, C.T(0.8f), GrassColor(Depth), Rng.Range(0.7f, 1.f));
 		}
 	}
+
+	/** Look of a wooded slope near the action (plane units). */
+	struct FSlopeStyle
+	{
+		/** Mean height of the crest, and how far it rises and falls. */
+		float RidgeZ;
+		float RidgeSwing;
+		/** Share of the trees standing down the slope rather than on the crest. */
+		float SlopeTrees;
+		uint32_t Salt;
+	};
+
+	/** A wooded slope: turf in dappled light, trees along the grassy crest and a few down the slope, ferns, bushes and flowers. */
+	void PaintWoodSlope(FCanvas& C, uint32_t Seed, const FSlopeStyle& Style)
+	{
+		FRng Rng(Seed, Style.Salt);
+		const int32_t W = C.W;
+		const std::vector<float> Ridge = MakeProfile(W, [&](float U)
+		{
+			return Style.RidgeZ + Style.RidgeSwing * Signed(Fbm1(U, 3, 2, Seed ^ 0x81u)) + Style.RidgeSwing * 0.35f * Signed(Fbm1(U, 17, 2, Seed ^ 0x82u));
+		});
+		const FNoiseField Big(C.T(220.f), C.T(90.f), W, 3, Seed ^ 0x83u);
+		const FNoiseField Medium(C.T(36.f), C.T(18.f), W, 2, Seed ^ 0x84u);
+		const FNoiseField Streak(C.T(3.f), C.T(14.f), W, 2, Seed ^ 0x85u);
+		const FNoiseField Dapple(C.T(90.f), C.T(30.f), W, 2, Seed ^ 0x86u);
+		const FRGB TurfLight{0.56f, 0.78f, 0.3f};
+		const FRGB TurfMid{0.4f, 0.64f, 0.21f};
+		const FRGB TurfDeep{0.25f, 0.48f, 0.15f};
+
+		FillBelowProfile(C, Ridge, [&](int32_t X, int32_t Y, float Depth, float&)
+		{
+			const float FX = static_cast<float>(X);
+			const float FY = static_cast<float>(Y);
+			FRGB Col = Mix(TurfLight, TurfMid, SmoothStep(0.f, 200.f, Depth));
+			Col = Mix(Col, TurfDeep, SmoothStep(200.f, 700.f, Depth));
+			Col = Mul(Col, 0.86f + 0.26f * Big(FX, FY));
+			Col = Mul(Col, 0.94f + 0.12f * Medium(FX, FY));
+			Col = Mul(Col, 0.93f + 0.12f * Streak(FX, FY));
+			Col = Mul(Col, 0.88f + 0.24f * SmoothStep(0.45f, 0.7f, Dapple(FX, FY)));
+			return Mix(Col, Lighten(TurfLight, 0.2f), SmoothStep(4.f, 0.f, Depth) * 0.4f);
+		});
+
+		auto GroundY = [&](float X, float Depth) { return C.YOf(SampleProfile(Ridge, X) - Depth); };
+		auto SizeAt = [&](float X, float Depth) { return Persp(SampleProfile(Ridge, X) - Depth); };
+		const FRGB GrassTones[] = {FRGB{0.6f, 0.82f, 0.32f}, FRGB{0.44f, 0.69f, 0.22f}, FRGB{0.3f, 0.55f, 0.16f}, FRGB{0.7f, 0.84f, 0.38f}};
+
+		for (int32_t I = 0; I < 4000; ++I)
+		{
+			const float X = Rng.Range(0.f, static_cast<float>(W));
+			const float Depth = Rng.Range(4.f, 500.f);
+			const float S = SizeAt(X, Depth);
+			const float Len = C.T(9.f * S) * Rng.Range(0.7f, 1.3f);
+			DrawBlade(C, X, GroundY(X, Depth), Len, Rng.Range(-0.45f, 0.45f) * Len, C.T(0.8f * S), GrassTones[Rng.IRange(0, 3)], Rng.Range(0.55f, 0.9f));
+		}
+
+		FDrawList List;
+
+		// Trees along the crest, and a few down the slope, with ferns at their feet.
+		for (float X = Rng.Range(0.f, C.T(600.f)); X < W;)
+		{
+			const float TX = X;
+			const float Depth = Rng.Chance(Style.SlopeTrees) ? Rng.Range(60.f, 260.f) : Rng.Range(2.f, 30.f);
+			const float R = C.T(TreeSizeAt(SampleProfile(Ridge, TX) - Depth)) * Rng.Range(0.8f, 1.2f);
+			const float FernSize = C.T(26.f) * SizeAt(TX, Depth);
+			const uint32_t TreeSeed = Rng.Next();
+			List.Add(Depth, [&C, TX, Depth, R, FernSize, TreeSeed, &GroundY]()
+			{
+				FRng TreeRng(TreeSeed, 13);
+				DrawWoodTree(C, TreeRng, TX, GroundY(TX, Depth), R, FTint{});
+				for (int32_t Fern = 0; Fern < 3; ++Fern)
+				{
+					const float FX = TX + TreeRng.Range(-0.8f, 0.8f) * R;
+					PaintFern(C, TreeRng, FX, GroundY(FX, Depth + TreeRng.Range(3.f, 15.f)), FernSize * TreeRng.Range(0.8f, 1.2f), TreeRng.Range(0.9f, 1.05f));
+				}
+			});
+			X += R * Rng.Range(3.f, 7.f);
+		}
+
+		// More ferns, bushes on the crest and clumps of wildflowers.
+		for (int32_t I = 0; I < 60; ++I)
+		{
+			const float X = Rng.Range(0.f, static_cast<float>(W));
+			const float Depth = Rng.Range(10.f, 400.f);
+			const float Size = C.T(26.f) * SizeAt(X, Depth) * Rng.Range(0.8f, 1.2f);
+			const float Shade = Rng.Range(0.9f, 1.05f);
+			const uint32_t FernSeed = Rng.Next();
+			List.Add(Depth, [&C, X, Depth, Size, Shade, FernSeed, &GroundY]()
+			{
+				FRng FernRng(FernSeed, 14);
+				PaintFern(C, FernRng, X, GroundY(X, Depth), Size, Shade);
+			});
+		}
+		for (int32_t I = 0; I < 10; ++I)
+		{
+			const float X = (I + Rng.Range(0.2f, 0.8f)) * W / 10.f;
+			const float Depth = Rng.Range(2.f, 10.f);
+			const float R = C.T(Rng.Range(30.f, 50.f)) * SizeAt(X, Depth);
+			const uint32_t BushSeed = Rng.Next();
+			List.Add(Depth, [&C, X, Depth, R, BushSeed, &GroundY]()
+			{
+				FRng BushRng(BushSeed, 15);
+				const float Base = GroundY(X, Depth);
+				DrawGroundShadow(C, X, Base, R * 1.6f, FTint{});
+				for (int32_t Part = 0; Part < 3; ++Part)
+				{
+					DrawCanopy(C, BushRng, X + (Part - 1) * R * 0.8f, Base - R * BushRng.Range(0.55f, 0.8f), R * BushRng.Range(0.7f, 1.f), FRGB{0.27f, 0.52f, 0.2f}, FTint{});
+				}
+			});
+		}
+		for (int32_t Clump = 0; Clump < 70; ++Clump)
+		{
+			const EFlower Type = static_cast<EFlower>(Rng.IRange(0, static_cast<int32_t>(EFlower::Count) - 1));
+			const float CX = Rng.Range(0.f, static_cast<float>(W));
+			const float CD = Rng.Range(10.f, 450.f);
+			const uint32_t ClumpSeed = Rng.Next();
+			const float Detail = SizeAt(CX, CD);
+			List.Add(CD, [&C, Type, CX, CD, ClumpSeed, Detail, &GroundY]()
+			{
+				FRng FlowerRng(ClumpSeed, 16);
+				const int32_t Count = FlowerRng.IRange(4, 10);
+				const float Spread = C.T(30.f * Detail);
+				for (int32_t I = 0; I < Count; ++I)
+				{
+					const float FX = CX + FlowerRng.Range(-1.f, 1.f) * Spread;
+					const float Size = C.T(4.f * Detail) * FlowerRng.Range(0.8f, 1.2f);
+					DrawFlower(C, FlowerRng, Type, FX, GroundY(FX, CD + FlowerRng.Range(-6.f, 6.f)) - Size * 1.6f, Size);
+				}
+			});
+		}
+		List.Flush();
+
+		// A fringe of blades along the crest so it reads as grass.
+		for (float X = 0.f; X < W; X += C.T(1.6f))
+		{
+			const float Depth = Rng.Range(0.f, 5.f);
+			const float S = SizeAt(X, Depth);
+			const float Len = C.T(Rng.Range(6.f, 18.f) * S);
+			DrawBlade(C, X + Rng.Range(-1.f, 1.f), GroundY(X, Depth) + 1.f, Len, Rng.Range(-0.55f, 0.55f) * Len, C.T(0.8f * S), GrassTones[Rng.IRange(0, 3)], Rng.Range(0.7f, 1.f));
+		}
+	}
+
+	/** The wooded crest just below the far row's ground. */
+	constexpr FSlopeStyle WoodsStyle{Ground::RowGroundZ[2] - 15.f, 14.f, 0.3f, 61u};
+	/** The grove just below the middle row's ground. */
+	constexpr FSlopeStyle GroveStyle{Ground::RowGroundZ[1] - 15.f, 14.f, 0.25f, 71u};
 
 	// ------------------------------------------------------------------------------------------
 	// Front trees: big trees right in front of the camera, drawn over the action. They are seen
@@ -2957,6 +2612,8 @@ namespace
 		{
 			std::swap(Groups[I], Groups[static_cast<size_t>(Rng.IRange(0, static_cast<int32_t>(I)))]);
 		}
+		// Four of the six kinds per tile, so the trees in front of the action stay few.
+		Groups.resize(4);
 
 		// Spread the groups round the tile with uneven gaps between them.
 		const float TileUnits = static_cast<float>(C.W) / C.D;
@@ -3024,6 +2681,8 @@ const char* GetLayerName(ELayer Layer)
 	case ELayer::FarHills: return "FarHills";
 	case ELayer::Farmland: return "Farmland";
 	case ELayer::Meadow: return "Meadow";
+	case ELayer::Woods: return "Woods";
+	case ELayer::Grove: return "Grove";
 	case ELayer::Foreground: return "Foreground";
 	case ELayer::FrontTrees: return "FrontTrees";
 	default: return "Unknown";
@@ -3064,23 +2723,38 @@ FLayerSpec GetLayerSpec(ELayer Layer)
 		Spec.TexelsPerUnit = 1.f;
 		Spec.TopZ = 580.f;
 		break;
+	// The wooded layers reach up past the top of the view, for their tallest trees, and down to the next layer's crest.
 	case ELayer::Farmland:
 		Spec.Width = 4096;
-		Spec.Height = 512;
+		Spec.Height = 1024;
 		Spec.TexelsPerUnit = 1.f;
-		Spec.TopZ = 520.f;
+		Spec.TopZ = 1000.f;
 		break;
 	case ELayer::Meadow:
 		Spec.Width = 4096;
 		Spec.Height = 1024;
 		Spec.TexelsPerUnit = 1.f;
-		Spec.TopZ = 400.f;
+		Spec.TopZ = 1000.f;
+		break;
+	case ELayer::Woods:
+		Spec.Width = 4096;
+		Spec.Height = 2048;
+		Spec.TexelsPerUnit = 1.f;
+		Spec.TopZ = 1000.f;
+		break;
+	case ELayer::Grove:
+		Spec.Width = 4096;
+		Spec.Height = 2048;
+		Spec.TexelsPerUnit = 1.f;
+		Spec.TopZ = 1000.f;
+		Spec.bExtendDown = true;
 		break;
 	case ELayer::Foreground:
+		// A grassy strip along the bottom of the view; the turf carries on below it.
 		Spec.Width = 4096;
 		Spec.Height = 1024;
 		Spec.TexelsPerUnit = 1.f;
-		Spec.TopZ = -150.f;
+		Spec.TopZ = -440.f;
 		Spec.bExtendDown = true;
 		break;
 	case ELayer::FrontTrees:
@@ -3133,14 +2807,22 @@ void PaintLayer(ELayer Layer, uint32_t Seed, std::vector<uint8_t>& OutBGRA)
 	case ELayer::Farmland:
 	{
 		FCanvas C(Spec, FRGB{0.4f, 0.55f, 0.3f}, 0.f);
-		PaintFarmland(C, LayerSeed);
+		PaintFarWood(C, LayerSeed);
 		ToBGRA8(C, OutBGRA);
 		break;
 	}
 	case ELayer::Meadow:
 	{
 		FCanvas C(Spec, FRGB{0.4f, 0.6f, 0.25f}, 0.f);
-		PaintMeadow(C, LayerSeed);
+		PaintWoodland(C, LayerSeed);
+		ToBGRA8(C, OutBGRA);
+		break;
+	}
+	case ELayer::Woods:
+	case ELayer::Grove:
+	{
+		FCanvas C(Spec, FRGB{0.45f, 0.7f, 0.25f}, 0.f);
+		PaintWoodSlope(C, LayerSeed, Layer == ELayer::Woods ? WoodsStyle : GroveStyle);
 		ToBGRA8(C, OutBGRA);
 		break;
 	}

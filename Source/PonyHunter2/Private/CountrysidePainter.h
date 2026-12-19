@@ -17,14 +17,47 @@
  */
 namespace CountrysidePainter
 {
+	/**
+	 * Ground perspective shared by the scenery and the horses. Whatever stands on the ground lower on the screen
+	 * is nearer, so it is drawn bigger: its scale grows in step with its fall below the horizon.
+	 */
+	namespace Ground
+	{
+		/** Height of the horizon, where the far wood meets the hills. */
+		constexpr float HorizonZ = 520.f;
+		/** Fall below the horizon over which the scale grows by 1. */
+		constexpr float ScaleDepth = 1770.f;
+
+		/** Scale of a horse, or of the scenery, standing on the ground at height Z. */
+		constexpr float ScaleAt(float Z) { return Z < HorizonZ ? (HorizonZ - Z) / ScaleDepth : 0.f; }
+
+		/** Number of horse rows, and the height of the ground each one walks on, nearest row first. */
+		constexpr int32_t NumRows = 3;
+		constexpr float RowGroundZ[NumRows] = {-700.f, -290.f, 60.f};
+
+		/** Height of a horse sprite at scale 1, and the drop from its origin to its hooves. */
+		constexpr float HorseHeight = 980.f;
+		constexpr float HorseFootDrop = 480.f;
+
+		/** Height of an average tree, in horse heights. */
+		constexpr float TreeOverHorse = 2.8f;
+	}
+
 	enum class ELayer : int32_t
 	{
 		Sky,
 		Clouds,
 		Mountains,
 		FarHills,
+		/** Far wood (the band where the fields used to be). */
 		Farmland,
+		/** Woodland slope (the band where the meadow used to be). */
 		Meadow,
+		/** Wooded crest just below the second horse row from the top. */
+		Woods,
+		/** Grove of bigger trees just below the second horse row from the bottom. */
+		Grove,
+		/** Grassy strip just below the bottom horse row. */
 		Foreground,
 		/** Large trees right in front of the camera, drawn over the action. */
 		FrontTrees,

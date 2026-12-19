@@ -20,8 +20,15 @@ enum class ECountryLayer : uint8
 	Clouds,
 	Mountains,
 	FarHills,
+	/** Far wood. */
 	Farmland,
+	/** Woodland slope. */
 	Meadow,
+	/** Wooded crest just below the second horse row from the top. */
+	Woods,
+	/** Grove of bigger trees just below the second horse row from the bottom. */
+	Grove,
+	/** Grassy strip just below the bottom horse row. */
 	Foreground,
 	/** Large varied trees right in front of the camera, drawn over the horses. */
 	FrontTrees UMETA(DisplayName = "Front Trees")
@@ -47,16 +54,16 @@ struct FCountryParallaxLayer
 	float Drift = 0.f;
 
 	/**
-	 * Distance behind the gameplay plane, along the camera's view. Negative puts the layer in front of the plane,
-	 * where it is drawn over the horses (see FrontSortPriority). Does not change the layer's size on screen.
+	 * Distance behind the gameplay plane, along the camera's view; negative puts the layer in front of it. Does not
+	 * change the layer's size on screen, nor which horses it covers: that is set by HorseRowLayers.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Parallax")
 	float DepthBehindPlane = 100.f;
 };
 
 /**
- * Procedurally painted 2D countryside that scrolls slowly with parallax: a backdrop behind the gameplay plane
- * and a layer of large trees in front of it.
+ * Procedurally painted 2D countryside that scrolls slowly with parallax. The horse rows are drawn between its
+ * layers: each row covers the layer it walks on and is covered by the nearer ones (see HorseRowLayers).
  *
  * The actor's location marks the gameplay plane (where the horses run). Each layer is a camera-facing
  * quad set behind or in front of that plane and scaled so it always fills the view, whatever the camera,
@@ -91,16 +98,32 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Parallax")
 	TObjectPtr<UMaterialInterface> LayerMaterial;
 
-	/** Translucent sort priority of the farthest layer behind the gameplay plane; nearer layers count up from it. Must stay below the horses' priorities. */
-	UPROPERTY(EditAnywhere, Category = "Parallax")
-	int32 BaseSortPriority = -100;
-
 	/**
-	 * Translucent sort priority of the layers in front of the gameplay plane (negative DepthBehindPlane).
-	 * Must stay above the horses' priorities, which count up as horses spawn, and below the crosshair's (1,000,000).
+	 * For each horse row, nearest row first, the layer that row walks in front of. The row is drawn over that
+	 * layer and the farther ones, and under every nearer layer. Rows past the end of the list use its last entry.
 	 */
 	UPROPERTY(EditAnywhere, Category = "Parallax")
-	int32 FrontSortPriority = 900000;
+	TArray<ECountryLayer> HorseRowLayers;
+
+	/**
+	 * Translucent sort priority of the farthest layer. Each nearer layer is LayerSortStep higher, leaving room for
+	 * the horses of a row between two layers. The engine clamps sort priorities to 16 bits (-32768 to 32767), so
+	 * the nearest layer must stay below 32767, where the crosshair ends up.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Parallax")
+	int32 BaseSortPriority = -30000;
+
+	/** Room between two layers: about 3000 horses of a row before their order starts over. */
+	static constexpr int32 LayerSortStep = 6000;
+
+	/** Translucent sort priority of a layer. */
+	int32 GetLayerSortPriority(ECountryLayer Layer) const;
+
+	/**
+	 * Translucent sort priority for a horse of the given row (0 is the nearest); the horse uses it and the next
+	 * value. HorseIndex counts the horses as they spawn, so newer horses draw over older ones in the same row.
+	 */
+	int32 GetHorseSortPriority(int32 Row, int32 HorseIndex) const;
 
 protected:
 	virtual void BeginPlay() override;
