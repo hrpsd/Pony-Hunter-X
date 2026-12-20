@@ -109,6 +109,8 @@ private:
 	/** Degrees the horse has turned since it was hit, and how it was turned then. */
 	float spinAngle = 0.0f;
 	FRotator spinBase = FRotator::ZeroRotator;
+	/** The spin angle, modulo half a turn, at which the horse is seen edge-on from where the camera is. */
+	float EdgeOnSpinAngle() const;
 	bool golden = false;
 	FLinearColor bodyColor = FLinearColor::White;
 	int32 sortIndex = 0;

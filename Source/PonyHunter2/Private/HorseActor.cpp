@@ -6,6 +6,9 @@
 #include "CountrysidePainter.h"
 #include "ParallaxLandscapeActor.h"
 
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
+
 namespace
 {
 	namespace Ground = CountrysidePainter::Ground;
@@ -160,13 +163,14 @@ void AHorseActor::Tick(float DeltaTime)
 	if (!moving)
 	{
 		// Spin about the vertical axis, slowing down, but never slower than SpinEndSpeed. Once that slow, the horse
-		// goes as it turns edge-on, which comes every half turn from a quarter turn on.
+		// goes as it turns edge-on, which comes every half turn.
 		const float speed = FMath::Max(FMath::Abs(rotationSpeed) * 30.0f, SpinEndSpeed);
 		float turn = spinAngle + speed * DeltaTime;
 		bool gone = false;
 		if (speed <= SpinEndSpeed)
 		{
-			const float edgeOn = 90.0f + FMath::CeilToFloat((spinAngle - 90.0f) / 180.0f) * 180.0f;
+			const float phase = EdgeOnSpinAngle();
+			const float edgeOn = phase + FMath::CeilToFloat((spinAngle - phase) / 180.0f) * 180.0f;
 			if (turn >= edgeOn)
 			{
 				turn = edgeOn;
@@ -269,6 +273,22 @@ void AHorseActor::SetSortPriority(int priority)
 {
 	bgFlipbook->SetTranslucentSortPriority(priority);
 	fgFlipbook->SetTranslucentSortPriority(priority + 1);
+}
+
+float AHorseActor::EdgeOnSpinAngle() const
+{
+	// The horse is flat in its own XZ plane, and it is seen edge-on when that plane runs through the camera: when its
+	// X axis points along the ground to the camera. The perspective camera sees the horses off to the side at an angle,
+	// so that is only a quarter turn for a horse right in front of it.
+	const APlayerController* PlayerController = GetWorld()->GetFirstPlayerController();
+	if (!PlayerController || !PlayerController->PlayerCameraManager)
+	{
+		return 90.0f;
+	}
+	const FVector toCamera = PlayerController->PlayerCameraManager->GetCameraLocation() - GetActorLocation();
+	const float edgeOnYaw = FMath::RadiansToDegrees(FMath::Atan2(toCamera.Y, toCamera.X));
+	// The spin turns the yaw down from spinBase.Yaw.
+	return FRotator::NormalizeAxis(spinBase.Yaw - edgeOnYaw);
 }
 
 void AHorseActor::Hit()
