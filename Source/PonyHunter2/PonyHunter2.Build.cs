@@ -11,7 +11,7 @@ public class PonyHunter2 : ModuleRules
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "Paper2D" });
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "ProceduralMeshComponent", "Slate", "SlateCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ProceduralMeshComponent", "Slate", "SlateCore", "RHI", "ApplicationCore" });
 
 		// Reading texture source pixels, to bake the horse hit masks in the editor.
 		if (Target.bBuildEditor)
