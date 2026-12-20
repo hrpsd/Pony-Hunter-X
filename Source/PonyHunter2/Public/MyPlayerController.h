@@ -40,6 +40,9 @@ public:
 	UInputAction* exitAction;
 
 	void OnExitPressed();
+
+	/** Reloads the gun. Mapped to R and the right mouse button at runtime. */
+	void OnReloadPressed();
 	
 	/**
 	 * Where each horse sprite is opaque, so shots through transparent pixels miss and reach the horse behind.
@@ -65,4 +68,11 @@ private:
 	/** Runtime mapping of Escape to exitAction, so the key works without editing the input assets. */
 	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> ExitMappingContext;
+
+	/** Reload action and its runtime mapping, made in code as no input asset is needed for them. */
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> ReloadAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> ReloadMappingContext;
 };

@@ -33,14 +33,9 @@ namespace
 		return static_cast<CountrysidePainter::ELayer>(static_cast<int32>(Layer));
 	}
 
-	/** Paints a layer and its full mip chain. Safe to call from worker threads. */
-	void PaintMipChain(ECountryLayer Layer, uint32 Seed, FMipChain& OutMips)
+	/** Adds the mip levels below the one already in OutMips. */
+	void BuildMips(int32 Width, int32 Height, FMipChain& OutMips)
 	{
-		const CountrysidePainter::FLayerSpec Spec = CountrysidePainter::GetLayerSpec(ToPainterLayer(Layer));
-		OutMips.emplace_back();
-		CountrysidePainter::PaintLayer(ToPainterLayer(Layer), Seed, OutMips.back());
-		int32 Width = Spec.Width;
-		int32 Height = Spec.Height;
 		while (Width > 1 || Height > 1)
 		{
 			std::vector<uint8_t> Next;
@@ -53,18 +48,33 @@ namespace
 		}
 	}
 
-	UTexture2D* CreateLayerTexture(const CountrysidePainter::FLayerSpec& Spec, const FMipChain& Mips, const FString& Name)
+	/** Paints a layer and its full mip chain. Safe to call from worker threads. */
+	void PaintMipChain(ECountryLayer Layer, uint32 Seed, FMipChain& OutMips)
+	{
+		const CountrysidePainter::FLayerSpec Spec = CountrysidePainter::GetLayerSpec(ToPainterLayer(Layer));
+		OutMips.emplace_back();
+		CountrysidePainter::PaintLayer(ToPainterLayer(Layer), Seed, OutMips.back());
+		BuildMips(Spec.Width, Spec.Height, OutMips);
+	}
+
+	/** The painter's parallel loops, run on the task graph. */
+	void RunParallel(int32_t Count, const std::function<void(int32_t)>& Fn)
+	{
+		ParallelFor(Count, [&Fn](int32 Index) { Fn(Index); });
+	}
+
+	UTexture2D* CreateTexture(int32 Width, int32 Height, bool bTileX, const FMipChain& Mips, const FString& Name)
 	{
 		const FName TextureName = MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), FName(*Name));
-		UTexture2D* Texture = UTexture2D::CreateTransient(Spec.Width, Spec.Height, PF_B8G8R8A8, TextureName);
+		UTexture2D* Texture = UTexture2D::CreateTransient(Width, Height, PF_B8G8R8A8, TextureName);
 		if (!Texture)
 		{
 			return nullptr;
 		}
 
 		FTexturePlatformData* PlatformData = Texture->GetPlatformData();
-		int32 MipWidth = Spec.Width;
-		int32 MipHeight = Spec.Height;
+		int32 MipWidth = Width;
+		int32 MipHeight = Height;
 		for (int32 MipIndex = 0; MipIndex < static_cast<int32>(Mips.size()); ++MipIndex)
 		{
 			FTexture2DMipMap* Mip = nullptr;
@@ -88,7 +98,7 @@ namespace
 
 		Texture->SRGB = true;
 		Texture->Filter = TF_Trilinear;
-		Texture->AddressX = Spec.bTileX ? TA_Wrap : TA_Clamp;
+		Texture->AddressX = bTileX ? TA_Wrap : TA_Clamp;
 		Texture->AddressY = TA_Clamp;
 		Texture->LODGroup = TEXTUREGROUP_World;
 		Texture->NeverStream = true;
@@ -119,32 +129,29 @@ AParallaxLandscapeActor::AParallaxLandscapeActor()
 		Config.Drift = Drift;
 		Config.DepthBehindPlane = DepthBehindPlane;
 	};
+	// The backdrop barely moves: even the hills are farther than the field's far edge.
 	AddLayer(ECountryLayer::Sky, 0.f, 0.f, 800.f);
-	AddLayer(ECountryLayer::Clouds, 0.04f, 3.f, 700.f);
-	AddLayer(ECountryLayer::Mountains, 0.05f, 0.f, 650.f);
-	AddLayer(ECountryLayer::FarHills, 0.15f, 0.f, 550.f);
-	AddLayer(ECountryLayer::Farmland, 0.3f, 0.f, 450.f);
-	AddLayer(ECountryLayer::Meadow, 0.5f, 0.f, 300.f);
-	AddLayer(ECountryLayer::Woods, 0.6f, 0.f, 220.f);
-	AddLayer(ECountryLayer::Grove, 0.72f, 0.f, 120.f);
-	AddLayer(ECountryLayer::Foreground, 0.85f, 0.f, 40.f);
+	AddLayer(ECountryLayer::Clouds, 0.01f, 3.f, 700.f);
+	AddLayer(ECountryLayer::Mountains, 0.02f, 0.f, 650.f);
+	AddLayer(ECountryLayer::FarHills, 0.035f, 0.f, 550.f);
+	// The ground only shows its far edge, which moves as what stands there.
+	AddLayer(ECountryLayer::FieldGround, CountrysidePainter::Field::ParallaxAt(CountrysidePainter::Field::FarEdgeZ), 0.f, 450.f);
+	// Standing far below the bottom of the view, as fast as a scale of about 1.5 gives.
 	AddLayer(ECountryLayer::FrontTrees, 1.6f, 0.f, -600.f);
-
-	// Each row walks on the ground of its layer, just above the crest of the next nearer one (see CountrysidePainter::Ground).
-	HorseRowLayers = {ECountryLayer::Grove, ECountryLayer::Woods, ECountryLayer::Meadow};
 }
 
 int32 AParallaxLandscapeActor::GetLayerSortPriority(ECountryLayer Layer) const
 {
-	return BaseSortPriority + static_cast<int32>(Layer) * LayerSortStep;
+	const int32 Index = static_cast<int32>(Layer);
+	return LayerPriorities.IsValidIndex(Index) ? LayerPriorities[Index] : BaseSortPriority + Index;
 }
 
 int32 AParallaxLandscapeActor::GetHorseSortPriority(int32 Row, int32 HorseIndex) const
 {
-	const ECountryLayer Layer = HorseRowLayers.Num() > 0 ? HorseRowLayers[FMath::Clamp(Row, 0, HorseRowLayers.Num() - 1)] : ECountryLayer::Foreground;
-	// Two values per horse, kept between this layer and the next one.
+	const int32 First = RowPriorities.Num() > 0 ? RowPriorities[FMath::Clamp(Row, 0, RowPriorities.Num() - 1)] : GetLayerSortPriority(ECountryLayer::FieldGround) + 1;
+	// Two values per horse, kept within the room left for the row.
 	const int32 Slot = FMath::Abs(HorseIndex) % (LayerSortStep / 2 - 1);
-	return GetLayerSortPriority(Layer) + 1 + Slot * 2;
+	return First + Slot * 2;
 }
 
 void AParallaxLandscapeActor::BeginPlay()
@@ -182,48 +189,190 @@ void AParallaxLandscapeActor::BuildLayers()
 		return;
 	}
 
-	// Painting is pure CPU work on private buffers, so every layer can be painted at once.
+	// Painting is pure CPU work on private buffers, so every layer, and the field, can be painted at once.
 	const uint32 PaintSeed = bRandomizeSeed ? static_cast<uint32>(FMath::Rand()) : static_cast<uint32>(Seed);
 	const double StartTime = FPlatformTime::Seconds();
 	std::vector<FMipChain> Painted(static_cast<size_t>(LayerStates.Num()));
-	ParallelFor(LayerStates.Num(), [this, PaintSeed, &Painted](int32 Index)
+	CountrysidePainter::FFieldArt FieldArt;
+	ParallelFor(LayerStates.Num() + 1, [this, PaintSeed, &Painted, &FieldArt](int32 Index)
 	{
+		if (Index == LayerStates.Num())
+		{
+			CountrysidePainter::PaintField(PaintSeed, RunParallel, FieldArt);
+			return;
+		}
 		PaintMipChain(LayerStates[Index].Layer, PaintSeed, Painted[static_cast<size_t>(Index)]);
 	});
-	UE_LOG(LogTemp, Log, TEXT("ParallaxLandscapeActor: painted %d layers (seed %u) in %.0f ms"), LayerStates.Num(), PaintSeed, (FPlatformTime::Seconds() - StartTime) * 1000.0);
+	std::vector<FMipChain> PageMips(FieldArt.Pages.size());
+	CoverMaskWidth = FieldArt.PageWidth >> CoverCellShift;
+	CoverMasks.Reset();
+	CoverMasks.SetNum(static_cast<int32>(FieldArt.Pages.size()));
+	CoverMaskHeights.Reset();
+	for (int32 Height : FieldArt.PageHeights)
+	{
+		CoverMaskHeights.Add(Height >> CoverCellShift);
+	}
+	ParallelFor(static_cast<int32>(FieldArt.Pages.size()), [this, &FieldArt, &PageMips](int32 Page)
+	{
+		// A cell is solid where any of its texels is mostly opaque.
+		const std::vector<uint8_t>& Pixels = FieldArt.Pages[static_cast<size_t>(Page)];
+		const int32 Width = FieldArt.PageWidth;
+		TArray<uint8>& Mask = CoverMasks[Page];
+		Mask.SetNumZeroed(CoverMaskWidth * CoverMaskHeights[Page]);
+		for (int32 Y = 0; Y < (CoverMaskHeights[Page] << CoverCellShift); ++Y)
+		{
+			const uint8_t* Row = Pixels.data() + static_cast<size_t>(Y) * Width * 4;
+			uint8* MaskRow = Mask.GetData() + (Y >> CoverCellShift) * CoverMaskWidth;
+			for (int32 X = 0; X < (CoverMaskWidth << CoverCellShift); ++X)
+			{
+				if (Row[X * 4 + 3] >= 160)
+				{
+					MaskRow[X >> CoverCellShift] = 1;
+				}
+			}
+		}
+
+		FMipChain& Mips = PageMips[static_cast<size_t>(Page)];
+		Mips.push_back(MoveTemp(FieldArt.Pages[static_cast<size_t>(Page)]));
+		BuildMips(FieldArt.PageWidth, FieldArt.PageHeights[static_cast<size_t>(Page)], Mips);
+	});
+	UE_LOG(LogTemp, Log, TEXT("ParallaxLandscapeActor: painted %d layers and %d field things on %d pages (seed %u) in %.0f ms"), LayerStates.Num(), static_cast<int32>(FieldArt.Items.size()), static_cast<int32>(FieldArt.Pages.size()), PaintSeed, (FPlatformTime::Seconds() - StartTime) * 1000.0);
+
+	// The field's things, far to near, cut into runs drawn by one mesh each: a run ends where the page changes and
+	// where a horse row goes. Flat patches of turf all come first, under everything that stands.
+	FieldThings.Reset();
+	FieldRuns.Reset();
+	TArray<int32> RunPages;
+	TArray<int32> RunRowsInFront;
+	{
+		int32 LastPage = -1;
+		int32 LastRows = -1;
+		for (const CountrysidePainter::FFieldItem& Item : FieldArt.Items)
+		{
+			const CountrysidePainter::FFieldSprite& Sprite = FieldArt.Sprites[static_cast<size_t>(Item.Sprite)];
+			const float PageHeight = static_cast<float>(FieldArt.PageHeights[static_cast<size_t>(Sprite.Page)]);
+			const float PageWidth = static_cast<float>(FieldArt.PageWidth);
+			FFieldThing& Thing = FieldThings.AddDefaulted_GetRef();
+			Thing.X = Item.X;
+			Thing.Parallax = CountrysidePainter::Field::ParallaxAt(Item.BaseZ);
+			const float Units = Item.UnitsPerTexel;
+			Thing.Left = (Item.bFlip ? -(Sprite.W - Sprite.FootX) : -Sprite.FootX) * Units;
+			Thing.Right = Thing.Left + Sprite.W * Units;
+			Thing.Top = Item.BaseZ + Sprite.FootY * Units;
+			Thing.Bottom = Thing.Top - Sprite.H * Units;
+			const float U0 = Sprite.X / PageWidth;
+			const float U1 = (Sprite.X + Sprite.W) / PageWidth;
+			Thing.UVTopLeft = FVector2D(Item.bFlip ? U1 : U0, Sprite.Y / PageHeight);
+			Thing.UVBottomRight = FVector2D(Item.bFlip ? U0 : U1, (Sprite.Y + Sprite.H) / PageHeight);
+			Thing.BaseZ = Item.BaseZ;
+			Thing.Page = Sprite.Page;
+			// Bushes, ferns and trees stop shots; grass, flowers and turf let them through.
+			Thing.bCover = !Item.bFlat && Thing.Top - Thing.Bottom > 110.f;
+
+			// The horse rows this thing stands in front of: it covers their horses.
+			int32 Rows = 0;
+			if (!Item.bFlat)
+			{
+				for (float RowZ : CountrysidePainter::Ground::RowGroundZ)
+				{
+					Rows += Item.BaseZ < RowZ ? 1 : 0;
+				}
+			}
+			if (Sprite.Page != LastPage || Rows != LastRows)
+			{
+				FFieldRun& Run = FieldRuns.AddDefaulted_GetRef();
+				Run.First = FieldThings.Num() - 1;
+				RunPages.Add(Sprite.Page);
+				RunRowsInFront.Add(Rows);
+				LastPage = Sprite.Page;
+				LastRows = Rows;
+			}
+			FieldRuns.Last().End = FieldThings.Num();
+		}
+	}
+
+	// Sort priorities, far to near: the backdrop and the ground, the field's runs with room for each row's horses
+	// before the first run in front of that row, then the front trees.
+	LayerPriorities.Init(BaseSortPriority, static_cast<int32>(ECountryLayer::FrontTrees) + 1);
+	RowPriorities.Init(0, CountrysidePainter::Ground::NumRows);
+	int32 Priority = BaseSortPriority;
+	for (int32 Kind = 0; Kind <= static_cast<int32>(ECountryLayer::FieldGround); ++Kind)
+	{
+		LayerPriorities[Kind] = Priority++;
+	}
+	TArray<int32> RunPriorities;
+	int32 RowsPlaced = 0;
+	auto PlaceRowsUpTo = [&](int32 Rows)
+	{
+		// Rows are counted from the far one: the n-th row in front of which things stand is row NumRows - n.
+		for (; RowsPlaced < Rows; ++RowsPlaced)
+		{
+			RowPriorities[CountrysidePainter::Ground::NumRows - 1 - RowsPlaced] = Priority;
+			Priority += LayerSortStep;
+		}
+	};
+	for (int32 Run = 0; Run < FieldRuns.Num(); ++Run)
+	{
+		PlaceRowsUpTo(RunRowsInFront[Run]);
+		RunPriorities.Add(Priority++);
+	}
+	PlaceRowsUpTo(CountrysidePainter::Ground::NumRows);
+	LayerPriorities[static_cast<int32>(ECountryLayer::FrontTrees)] = Priority;
+	if (Priority > 32767)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("ParallaxLandscapeActor: %d field runs leave too little room for the sort priorities."), FieldRuns.Num());
+	}
 
 	for (int32 Index = 0; Index < LayerStates.Num(); ++Index)
 	{
 		const ECountryLayer Layer = LayerStates[Index].Layer;
 		const FString LayerName = UTF8_TO_TCHAR(CountrysidePainter::GetLayerName(ToPainterLayer(Layer)));
+		const CountrysidePainter::FLayerSpec Spec = CountrysidePainter::GetLayerSpec(ToPainterLayer(Layer));
 
-		UTexture2D* Texture = CreateLayerTexture(CountrysidePainter::GetLayerSpec(ToPainterLayer(Layer)), Painted[static_cast<size_t>(Index)], FString::Printf(TEXT("T_Countryside_%s"), *LayerName));
+		UTexture2D* Texture = CreateTexture(Spec.Width, Spec.Height, Spec.bTileX, Painted[static_cast<size_t>(Index)], FString::Printf(TEXT("T_Countryside_%s"), *LayerName));
 		Painted[static_cast<size_t>(Index)] = FMipChain();
 
 		UMaterialInstanceDynamic* LayerMID = UMaterialInstanceDynamic::Create(Material, this);
 		LayerMID->SetTextureParameterValue(SpriteTextureParameter, Texture);
-
-		UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(this, FName(*FString::Printf(TEXT("Countryside_%s"), *LayerName)));
-		Mesh->SetupAttachment(GetRootComponent());
-		// Vertices are written in world space.
-		Mesh->SetUsingAbsoluteLocation(true);
-		Mesh->SetUsingAbsoluteRotation(true);
-		Mesh->SetUsingAbsoluteScale(true);
-		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
-		Mesh->SetGenerateOverlapEvents(false);
-		Mesh->SetCastShadow(false);
-		// Far layers draw first; the horse rows slot in between (GetHorseSortPriority).
-		Mesh->SetTranslucentSortPriority(GetLayerSortPriority(Layer));
-		Mesh->RegisterComponent();
-		Mesh->SetWorldTransform(FTransform::Identity);
-		Mesh->SetMaterial(0, LayerMID);
-		AddInstanceComponent(Mesh);
-
-		LayerMeshes.Add(Mesh);
+		LayerMeshes.Add(MakeMesh(FString::Printf(TEXT("Countryside_%s"), *LayerName), LayerMID, GetLayerSortPriority(Layer)));
 		LayerTextures.Add(Texture);
 		LayerMaterials.Add(LayerMID);
 	}
+
+	for (int32 Page = 0; Page < static_cast<int32>(PageMips.size()); ++Page)
+	{
+		UTexture2D* Texture = CreateTexture(FieldArt.PageWidth, FieldArt.PageHeights[static_cast<size_t>(Page)], false, PageMips[static_cast<size_t>(Page)], FString::Printf(TEXT("T_Field_%d"), Page));
+		PageMips[static_cast<size_t>(Page)] = FMipChain();
+		UMaterialInstanceDynamic* PageMID = UMaterialInstanceDynamic::Create(Material, this);
+		PageMID->SetTextureParameterValue(SpriteTextureParameter, Texture);
+		FieldTextures.Add(Texture);
+		FieldMaterials.Add(PageMID);
+	}
+	for (int32 Run = 0; Run < FieldRuns.Num(); ++Run)
+	{
+		FieldMeshes.Add(MakeMesh(FString::Printf(TEXT("Field_%d"), Run), FieldMaterials[RunPages[Run]], RunPriorities[Run]));
+	}
+}
+
+UProceduralMeshComponent* AParallaxLandscapeActor::MakeMesh(const FString& Name, UMaterialInstanceDynamic* Material, int32 SortPriority)
+{
+	UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(this, FName(*Name));
+	Mesh->SetupAttachment(GetRootComponent());
+	// Vertices are written in world space.
+	Mesh->SetUsingAbsoluteLocation(true);
+	Mesh->SetUsingAbsoluteRotation(true);
+	Mesh->SetUsingAbsoluteScale(true);
+	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Mesh->SetGenerateOverlapEvents(false);
+	Mesh->SetCastShadow(false);
+	// Far things draw first; the horse rows slot in between (GetHorseSortPriority).
+	Mesh->SetTranslucentSortPriority(SortPriority);
+	Mesh->RegisterComponent();
+	Mesh->SetWorldTransform(FTransform::Identity);
+	Mesh->SetMaterial(0, Material);
+	AddInstanceComponent(Mesh);
+	return Mesh;
 }
 
 void AParallaxLandscapeActor::Tick(float DeltaSeconds)
@@ -243,6 +392,9 @@ void AParallaxLandscapeActor::Tick(float DeltaSeconds)
 			}
 		}
 	}
+	// Each field thing moves at its own fraction of this; kept within a whole number of periods of every speed would
+	// need a common multiple, so it simply grows (doubles keep it exact for days).
+	Travel += static_cast<double>(ScrollSpeed) * DeltaSeconds;
 	UpdateLayerQuads();
 }
 
@@ -270,7 +422,10 @@ void AParallaxLandscapeActor::UpdateLayerQuads()
 	const bool bOrthographic = View.ProjectionMode == ECameraProjectionMode::Orthographic;
 
 	// The gameplay plane faces the camera and goes through this actor.
-	const FVector PlaneOrigin = GetActorLocation();
+	PlaneOrigin = GetActorLocation();
+	PlaneRight = Right;
+	PlaneUp = Up;
+	PlaneForward = Forward;
 	const double PlaneDistance = FVector::DotProduct(PlaneOrigin - View.Location, Forward);
 	if (!bOrthographic && PlaneDistance < 1.0)
 	{
@@ -310,10 +465,10 @@ void AParallaxLandscapeActor::UpdateLayerQuads()
 
 	TArray<FVector> Vertices;
 	TArray<FVector2D> UVs;
-	const TArray<int32> Triangles = {0, 2, 1, 1, 2, 3};
-	const TArray<FVector> Normals = {-Forward, -Forward, -Forward, -Forward};
-	const TArray<FColor> Colors = {FColor::White, FColor::White, FColor::White, FColor::White};
-	const TArray<FProcMeshTangent> Tangents = {FProcMeshTangent(Right, false), FProcMeshTangent(Right, false), FProcMeshTangent(Right, false), FProcMeshTangent(Right, false)};
+	TArray<int32> Triangles = {0, 2, 1, 1, 2, 3};
+	TArray<FVector> Normals = {-Forward, -Forward, -Forward, -Forward};
+	TArray<FColor> Colors = {FColor::White, FColor::White, FColor::White, FColor::White};
+	TArray<FProcMeshTangent> Tangents = {FProcMeshTangent(Right, false), FProcMeshTangent(Right, false), FProcMeshTangent(Right, false), FProcMeshTangent(Right, false)};
 
 	for (int32 Index = 0; Index < LayerStates.Num(); ++Index)
 	{
@@ -366,4 +521,106 @@ void AParallaxLandscapeActor::UpdateLayerQuads()
 			State.bSectionCreated = true;
 		}
 	}
+
+	// The field, on the gameplay plane: each thing where the ground under its foot has scrolled to, brought back by
+	// whole periods to the stretch of the field just left of the view's left edge onwards.
+	const double ViewLeft = MinX - Margin;
+	const TArray<FVector> NoNormals;
+	const TArray<FVector2D> NoUVs;
+	const TArray<FColor> NoColors;
+	const TArray<FProcMeshTangent> NoTangents;
+	for (int32 RunIndex = 0; RunIndex < FieldRuns.Num() && RunIndex < FieldMeshes.Num(); ++RunIndex)
+	{
+		FFieldRun& Run = FieldRuns[RunIndex];
+		UProceduralMeshComponent* Mesh = FieldMeshes[RunIndex];
+		if (!Mesh)
+		{
+			continue;
+		}
+		const int32 Count = Run.End - Run.First;
+		Vertices.SetNumUninitialized(Count * 4, EAllowShrinking::No);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FFieldThing& Thing = FieldThings[Run.First + Index];
+			const double Start = ViewLeft - Thing.Right;
+			double X = Thing.X - Travel * Thing.Parallax - Start;
+			X = Start + (X - FMath::FloorToDouble(X / CountrysidePainter::Field::Period) * CountrysidePainter::Field::Period);
+			const FVector Left = PlaneOrigin + Right * (X + Thing.Left);
+			const FVector RightSide = PlaneOrigin + Right * (X + Thing.Right);
+			FVector* Quad = &Vertices[Index * 4];
+			Quad[0] = Left + Up * Thing.Top;
+			Quad[1] = RightSide + Up * Thing.Top;
+			Quad[2] = Left + Up * Thing.Bottom;
+			Quad[3] = RightSide + Up * Thing.Bottom;
+		}
+		if (Run.bSectionCreated)
+		{
+			Mesh->UpdateMeshSection(0, Vertices, NoNormals, NoUVs, NoColors, NoTangents);
+			continue;
+		}
+		TArray<int32> RunTriangles;
+		TArray<FVector> RunNormals;
+		TArray<FVector2D> RunUVs;
+		TArray<FColor> RunColors;
+		TArray<FProcMeshTangent> RunTangents;
+		RunTriangles.Reserve(Count * 6);
+		RunUVs.Reserve(Count * 4);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FFieldThing& Thing = FieldThings[Run.First + Index];
+			const int32 V = Index * 4;
+			RunTriangles.Append({V, V + 2, V + 1, V + 1, V + 2, V + 3});
+			RunUVs.Append({Thing.UVTopLeft, FVector2D(Thing.UVBottomRight.X, Thing.UVTopLeft.Y), FVector2D(Thing.UVTopLeft.X, Thing.UVBottomRight.Y), Thing.UVBottomRight});
+		}
+		RunNormals.Init(-Forward, Count * 4);
+		RunColors.Init(FColor::White, Count * 4);
+		RunTangents.Init(FProcMeshTangent(Right, false), Count * 4);
+		Mesh->CreateMeshSection(0, Vertices, RunTriangles, RunNormals, RunUVs, RunColors, RunTangents, false);
+		Run.bSectionCreated = true;
+	}
+}
+
+bool AParallaxLandscapeActor::RayToPlane(const FVector& Start, const FVector& Direction, FVector2D& OutPlanePoint) const
+{
+	const double Along = FVector::DotProduct(Direction, PlaneForward);
+	if (FMath::Abs(Along) <= UE_KINDA_SMALL_NUMBER)
+	{
+		return false;
+	}
+	OutPlanePoint = WorldToPlane(Start + Direction * (FVector::DotProduct(PlaneOrigin - Start, PlaneForward) / Along));
+	return true;
+}
+
+FVector2D AParallaxLandscapeActor::WorldToPlane(const FVector& World) const
+{
+	return FVector2D(FVector::DotProduct(World - PlaneOrigin, PlaneRight), FVector::DotProduct(World - PlaneOrigin, PlaneUp));
+}
+
+bool AParallaxLandscapeActor::IsCoveredAt(const FVector2D& PlanePoint, float GroundZ) const
+{
+	const double Period = CountrysidePainter::Field::Period;
+	for (const FFieldThing& Thing : FieldThings)
+	{
+		if (!Thing.bCover || Thing.BaseZ >= GroundZ || PlanePoint.Y > Thing.Top || PlanePoint.Y < Thing.Bottom || !CoverMasks.IsValidIndex(Thing.Page))
+		{
+			continue;
+		}
+		// Across from the thing's foot, brought back by whole periods to its picture's left edge onwards.
+		double Across = PlanePoint.X - (Thing.X - Travel * Thing.Parallax) - Thing.Left;
+		Across -= FMath::FloorToDouble(Across / Period) * Period;
+		const double Width = Thing.Right - Thing.Left;
+		if (Across > Width)
+		{
+			continue;
+		}
+		const double U = FMath::Lerp(Thing.UVTopLeft.X, Thing.UVBottomRight.X, Across / Width);
+		const double V = FMath::Lerp(Thing.UVTopLeft.Y, Thing.UVBottomRight.Y, (Thing.Top - PlanePoint.Y) / (Thing.Top - Thing.Bottom));
+		const int32 X = FMath::Clamp(static_cast<int32>(U * CoverMaskWidth), 0, CoverMaskWidth - 1);
+		const int32 Y = FMath::Clamp(static_cast<int32>(V * CoverMaskHeights[Thing.Page]), 0, CoverMaskHeights[Thing.Page] - 1);
+		if (CoverMasks[Thing.Page][Y * CoverMaskWidth + X])
+		{
+			return true;
+		}
+	}
+	return false;
 }

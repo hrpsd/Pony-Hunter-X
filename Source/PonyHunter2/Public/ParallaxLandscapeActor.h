@@ -12,7 +12,7 @@ class UMaterialInterface;
 class UProceduralMeshComponent;
 class UTexture2D;
 
-/** The painted layers of the countryside, from farthest to nearest. */
+/** The painted layers of the countryside, from farthest to nearest. The field's plants and trees are drawn apart, between FieldGround and FrontTrees. */
 UENUM(BlueprintType)
 enum class ECountryLayer : uint8
 {
@@ -20,16 +20,8 @@ enum class ECountryLayer : uint8
 	Clouds,
 	Mountains,
 	FarHills,
-	/** Far wood. */
-	Farmland,
-	/** Woodland slope. */
-	Meadow,
-	/** Wooded crest just below the second horse row from the top. */
-	Woods,
-	/** Grove of bigger trees just below the second horse row from the bottom. */
-	Grove,
-	/** Grassy strip just below the bottom horse row. */
-	Foreground,
+	/** Bare ground of the field, under its grass, plants, bushes and trees. */
+	FieldGround UMETA(DisplayName = "Field Ground"),
 	/** Large varied trees right in front of the camera, drawn over the horses. */
 	FrontTrees UMETA(DisplayName = "Front Trees")
 };
@@ -55,19 +47,21 @@ struct FCountryParallaxLayer
 
 	/**
 	 * Distance behind the gameplay plane, along the camera's view; negative puts the layer in front of it. Does not
-	 * change the layer's size on screen, nor which horses it covers: that is set by HorseRowLayers.
+	 * change the layer's size on screen, nor which horses it covers.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Parallax")
 	float DepthBehindPlane = 100.f;
 };
 
 /**
- * Procedurally painted 2D countryside that scrolls slowly with parallax. The horse rows are drawn between its
- * layers: each row covers the layer it walks on and is covered by the nearer ones (see HorseRowLayers).
+ * Procedurally painted 2D countryside that scrolls with parallax: a backdrop of layers (sky, clouds, mountains, hills),
+ * then a field of grass, plants, bushes and trees, each scrolling at the speed of the ground under its foot, then a few
+ * big trees in front of the camera. The horse rows are drawn among the field's things: each row covers what stands
+ * behind its hooves and is covered by what stands in front of them.
  *
- * The actor's location marks the gameplay plane (where the horses run). Each layer is a camera-facing
- * quad set behind or in front of that plane and scaled so it always fills the view, whatever the camera,
- * field of view or aspect ratio. The layer art is generated at BeginPlay, so no texture assets are needed.
+ * The actor's location marks the gameplay plane (where the horses run). Everything is drawn on camera-facing quads set
+ * behind or in front of that plane and sized so the view is always filled, whatever the camera, field of view or
+ * aspect ratio. The art is generated at BeginPlay, so no texture assets are needed.
  */
 UCLASS()
 class PONYHUNTER2_API AParallaxLandscapeActor : public AActor
@@ -79,7 +73,10 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Scrolling speed, in plane units per second, of a layer whose ParallaxFactor is 1. Positive moves the scenery towards the left of the screen. */
+	/**
+	 * Scrolling speed, in plane units per second, of a layer whose ParallaxFactor is 1. Positive moves the scenery towards
+	 * the left of the screen. The field's things move at a fraction of it that grows with their nearness.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Parallax")
 	float ScrollSpeed = 50.f;
 
@@ -99,21 +96,14 @@ public:
 	TObjectPtr<UMaterialInterface> LayerMaterial;
 
 	/**
-	 * For each horse row, nearest row first, the layer that row walks in front of. The row is drawn over that
-	 * layer and the farther ones, and under every nearer layer. Rows past the end of the list use its last entry.
+	 * Translucent sort priority of the farthest layer. Everything nearer is drawn with higher values, leaving
+	 * LayerSortStep values for the horses of each row. The engine clamps sort priorities to 16 bits (-32768 to 32767),
+	 * so the front trees must stay below 32767, where the crosshair ends up.
 	 */
 	UPROPERTY(EditAnywhere, Category = "Parallax")
-	TArray<ECountryLayer> HorseRowLayers;
+	int32 BaseSortPriority = -32000;
 
-	/**
-	 * Translucent sort priority of the farthest layer. Each nearer layer is LayerSortStep higher, leaving room for
-	 * the horses of a row between two layers. The engine clamps sort priorities to 16 bits (-32768 to 32767), so
-	 * the nearest layer must stay below 32767, where the crosshair ends up.
-	 */
-	UPROPERTY(EditAnywhere, Category = "Parallax")
-	int32 BaseSortPriority = -30000;
-
-	/** Room between two layers: about 3000 horses of a row before their order starts over. */
+	/** Room left for the horses of a row: about 3000 horses before their order starts over. */
 	static constexpr int32 LayerSortStep = 6000;
 
 	/** Translucent sort priority of a layer. */
@@ -124,6 +114,18 @@ public:
 	 * value. HorseIndex counts the horses as they spawn, so newer horses draw over older ones in the same row.
 	 */
 	int32 GetHorseSortPriority(int32 Row, int32 HorseIndex) const;
+
+	/** Where a ray (a shot) meets the gameplay plane, in plane units (X right, Z up). False if it runs along the plane. */
+	bool RayToPlane(const FVector& Start, const FVector& Direction, FVector2D& OutPlanePoint) const;
+
+	/** A world position in plane units. */
+	FVector2D WorldToPlane(const FVector& World) const;
+
+	/**
+	 * True if a bush or tree standing nearer than the ground at height GroundZ is opaque at the plane point: there it
+	 * hides, and stops shots at, whatever walks on that ground.
+	 */
+	bool IsCoveredAt(const FVector2D& PlanePoint, float GroundZ) const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -139,7 +141,54 @@ private:
 		bool bSectionCreated = false;
 	};
 
+	/** One of the field's things, as drawn: plane units around its foot, and its picture's corners in its page. */
+	struct FFieldThing
+	{
+		float X = 0.f;
+		float Parallax = 0.f;
+		float Left = 0.f;
+		float Right = 0.f;
+		float Top = 0.f;
+		float Bottom = 0.f;
+		FVector2D UVTopLeft = FVector2D::ZeroVector;
+		FVector2D UVBottomRight = FVector2D::ZeroVector;
+		/** Height of its foot, its atlas page, and whether it is big enough to stop a shot. */
+		float BaseZ = 0.f;
+		int32 Page = 0;
+		bool bCover = false;
+	};
+
+	/** Consecutive things, far to near, drawn from the same page by one mesh between the same two horse rows. */
+	struct FFieldRun
+	{
+		int32 First = 0;
+		int32 End = 0;
+		bool bSectionCreated = false;
+	};
+
 	TArray<FLayerState> LayerStates;
+
+	/** Sort priority of each layer, by ECountryLayer, and of the first horse slot of each row (nearest row first). */
+	TArray<int32> LayerPriorities;
+	TArray<int32> RowPriorities;
+
+	TArray<FFieldThing> FieldThings;
+	TArray<FFieldRun> FieldRuns;
+
+	/** How far the scenery has scrolled at ScrollSpeed, in plane units. */
+	double Travel = 0.0;
+
+	/** Where each atlas page is opaque, one byte per CoverCell x CoverCell texels, for the shots. */
+	static constexpr int32 CoverCellShift = 2;
+	TArray<TArray<uint8>> CoverMasks;
+	int32 CoverMaskWidth = 0;
+	TArray<int32> CoverMaskHeights;
+
+	/** The gameplay plane as last laid out: its origin and the camera's axes. */
+	FVector PlaneOrigin = FVector::ZeroVector;
+	FVector PlaneRight = FVector(1.0, 0.0, 0.0);
+	FVector PlaneUp = FVector(0.0, 0.0, 1.0);
+	FVector PlaneForward = FVector(0.0, 1.0, 0.0);
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UProceduralMeshComponent>> LayerMeshes;
@@ -150,6 +199,18 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> LayerMaterials;
 
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UProceduralMeshComponent>> FieldMeshes;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTexture2D>> FieldTextures;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> FieldMaterials;
+
 	void BuildLayers();
 	void UpdateLayerQuads();
+
+	/** Makes a mesh component drawn with the given material at the given sort priority, its vertices in world space. */
+	UProceduralMeshComponent* MakeMesh(const FString& Name, UMaterialInstanceDynamic* Material, int32 SortPriority);
 };

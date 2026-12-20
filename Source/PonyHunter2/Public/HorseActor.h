@@ -9,6 +9,8 @@
 
 #include "HorseActor.generated.h"
 
+class AParallaxLandscapeActor;
+
 UCLASS()
 class PONYHUNTER2_API AHorseActor : public AActor
 {
@@ -60,9 +62,58 @@ public:
 	
 	/** Sets the translucent sort priority of the body; the foreground layer (mane, outline) gets the next value. */
 	void SetSortPriority(int priority);
+
+	/** Spins the horse about the vertical axis until it is gone. */
 	void Hit();
 
+	/**
+	 * Puts a new horse on a row (0 is the nearest), walking right if bWalkRight, at SpeedFactor times its usual pace.
+	 * Its sort priority comes from the landscape, which draws the row's scenery around it.
+	 */
+	void PlaceOnRow(int32 Row, bool bWalkRight, float SpeedFactor, AParallaxLandscapeActor* Landscape, int32 SortIndex);
+
+	/** After Delay seconds, the horse drifts over to NewRow, growing or shrinking on the way. */
+	void PlanRowChange(int32 NewRow, float Delay);
+
+	/** Makes this the golden pony: gilded, and never to be shot. */
+	void MakeGolden();
+
+	/** Frightened by a shot nearby: the horse jumps at once and hurries for a while. */
+	void Startle();
+
+	bool IsGolden() const { return golden; }
+	bool IsJumping() const { return jumping; }
+	/** The row the horse walks on, or is heading for once past the middle of a row change. */
+	int32 GetRow() const { return rowBlend >= 0.5f ? targetRow : row; }
+	/** Height of the ground under its hooves: in front of this, scenery covers the horse. */
+	float GetGroundZ() const { return groundZ; }
+
+	/** Base walking speed at the base row, in units per second. */
+	UPROPERTY(EditAnywhere, Category = "Walk")
+	float walkSpeed = 150.0f;
+
 private:
+	int32 row = 0;
+	int32 targetRow = 0;
+	float rowChangeDelay = 0.0f;
+	/** Progress of the row change from 0 to 1; 0 when none is under way. */
+	float rowBlend = 0.0f;
+	float groundZ = 0.0f;
+	float speedFactor = 1.0f;
+	/** 1 walking right, -1 walking left. */
+	float direction = -1.0f;
+	/** Seconds left of hurrying after a startle, and whether it still owes a jump. */
+	float startleTime = 0.0f;
+	bool startleJump = false;
+	float playRate = 0.0f;
+	bool golden = false;
+	FLinearColor bodyColor = FLinearColor::White;
+	int32 sortIndex = 0;
+	TWeakObjectPtr<AParallaxLandscapeActor> landscape;
+
+	/** Speed and scale from the ground the horse walks on, and the play rate from its speed. */
+	void UpdateGait(float DeltaTime);
+
 	/** Whether this horse jumps now and then, and the seconds of walking left before its next jump. */
 	bool jumper = false;
 	float jumpCountdown = 0.0f;

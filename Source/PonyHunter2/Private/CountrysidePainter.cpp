@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <initializer_list>
 #include <utility>
@@ -466,17 +467,6 @@ namespace
 		return Lerp(Z[static_cast<size_t>(WrapI(I, W))], Z[static_cast<size_t>(WrapI(I + 1, W))], X - 0.5f - F);
 	}
 
-	/** Lowest profile value under a footprint, so objects never float above a dip. */
-	float MinProfile(const std::vector<float>& Z, float X0, float X1)
-	{
-		float Result = SampleProfile(Z, X0);
-		for (float X = X0; X <= X1; X += 1.f)
-		{
-			Result = std::min(Result, SampleProfile(Z, X));
-		}
-		return std::min(Result, SampleProfile(Z, X1));
-	}
-
 	/** Fills everything below a ridge profile. Fn(X, Y, DepthBelowRidge, Alpha&) returns the colour. */
 	template <typename FnType>
 	void FillBelowProfile(FCanvas& C, const std::vector<float>& RidgeZ, FnType&& Fn)
@@ -511,29 +501,6 @@ namespace
 		FRGB Haze = HazeColor;
 		float Amount = 0.f;
 		FRGB operator()(const FRGB& Col) const { return Mix(Col, Haze, Amount); }
-	};
-
-	/** Deferred drawing so objects can be painted far-to-near. */
-	struct FDrawList
-	{
-		struct FItem
-		{
-			float Depth;
-			std::function<void()> Draw;
-		};
-		std::vector<FItem> Items;
-
-		void Add(float Depth, std::function<void()> Draw) { Items.push_back(FItem{Depth, std::move(Draw)}); }
-
-		void Flush()
-		{
-			std::stable_sort(Items.begin(), Items.end(), [](const FItem& A, const FItem& B) { return A.Depth < B.Depth; });
-			for (const FItem& Item : Items)
-			{
-				Item.Draw();
-			}
-			Items.clear();
-		}
 	};
 
 	// ------------------------------------------------------------------------------------------
@@ -906,17 +873,33 @@ namespace
 
 	void PaintFern(FCanvas& C, FRng& Rng, float X, float Y, float Size, float Light);
 
-	/** Size of something standing on the ground at height Z, over its size by the nearest horse row. */
-	float Persp(float Z)
+	enum class ETuft : int32_t
 	{
-		return Ground::ScaleAt(Z) / Ground::ScaleAt(Ground::RowGroundZ[0]);
-	}
+		Meadow,
+		Sedge,
+		Seeding,
+		Clover,
+	};
 
-	/** DrawWoodTree's Size for an average tree standing on the ground at height Z (its trees are about 3.4 Sizes tall). */
-	float TreeSizeAt(float Z)
+	enum class EWeed : int32_t
 	{
-		return Ground::TreeOverHorse * Ground::HorseHeight * Ground::ScaleAt(Z) / 3.4f;
-	}
+		Dock,
+		Plantain,
+		Dandelion,
+		Nettle,
+		Ivy,
+	};
+
+	enum class EBush : int32_t
+	{
+		Leafy,
+		Holly,
+		Bramble,
+		Rose,
+		Elder,
+	};
+
+	void PaintBush(FCanvas& C, FRng& Rng, EBush Kind, float X, float BaseY, float Size, const FTint& Tint);
 
 	void DrawBlade(FCanvas& C, float X, float BaseY, float Len, float Lean, float Width, const FRGB& Col, float Alpha = 1.f)
 	{
@@ -1267,462 +1250,6 @@ namespace
 		PaintHill(Front, FRGB{0.47f, 0.64f, 0.47f}, 0.34f);
 		Woods(Front, 85, FRGB{0.27f, 0.44f, 0.33f}, FRGB{0.19f, 0.35f, 0.27f}, 0.34f);
 	}
-
-	/** Far wood: a rolling grassy slope scattered with small trees, with sunny glades, fading into haze at the crest. */
-	void PaintFarWood(FCanvas& C, uint32_t Seed)
-	{
-		FRng Rng(Seed, 31);
-		const int32_t W = C.W;
-		const std::vector<float> Ridge = MakeProfile(W, [&](float U)
-		{
-			const float Z = 396.f + 44.f * Signed(Fbm1(U, 3, 2, Seed ^ 0x51u)) + 14.f * Signed(Fbm1(U, 17, 2, Seed ^ 0x52u));
-			return std::min(448.f, std::max(350.f, Z));
-		});
-		const FNoiseField Glades(C.T(160.f), C.T(40.f), W, 3, Seed ^ 0x53u);
-		const FNoiseField Mottle(C.T(22.f), C.T(9.f), W, 3, Seed ^ 0x54u);
-		const FNoiseField Grain(C.T(3.f), C.T(2.f), W, 1, Seed ^ 0x55u);
-		const FRGB Sunlit{0.58f, 0.74f, 0.33f};
-		const FRGB Shade{0.3f, 0.5f, 0.24f};
-		auto HazeAt = [](float Depth) { return 0.1f + 0.26f * SmoothStep(200.f, 0.f, Depth); };
-
-		FillBelowProfile(C, Ridge, [&](int32_t X, int32_t Y, float Depth, float&)
-		{
-			const float FX = static_cast<float>(X);
-			const float FY = static_cast<float>(Y);
-			FRGB Col = Mix(Shade, Sunlit, SmoothStep(0.35f, 0.65f, Glades(FX, FY)));
-			Col = Mul(Col, 0.9f + 0.2f * Mottle(FX, FY));
-			Col = Mul(Col, 0.97f + 0.06f * Grain(FX, FY));
-			return Mix(Col, HazeColor, HazeAt(Depth));
-		});
-
-		auto TintAt = [&](float Depth) { return FTint{HazeColor, HazeAt(Depth)}; };
-		auto GroundY = [&](float X, float Depth) { return C.YOf(SampleProfile(Ridge, X) - Depth); };
-
-		// Rows of trees down the slope, growing with nearness, left out of the sunny glades and where the woodland hides them.
-		FDrawList List;
-		for (float Depth = 2.f; Depth < 330.f; Depth += Rng.Range(14.f, 26.f))
-		{
-			float X = Rng.Range(0.f, C.T(150.f));
-			while (X < W)
-			{
-				const float TX = X;
-				const float TD = Depth + Rng.Range(-5.f, 5.f);
-				const float BaseZ = SampleProfile(Ridge, TX) - TD;
-				const float R = C.T(TreeSizeAt(BaseZ)) * Rng.Range(0.8f, 1.25f);
-				const uint32_t TreeSeed = Rng.Next();
-				X += std::max(C.T(40.f), R * Rng.Range(6.f, 18.f));
-				if (BaseZ < 100.f || (Glades(TX, GroundY(TX, TD)) > 0.62f && Rng.Chance(0.75f)))
-				{
-					continue;
-				}
-				List.Add(TD, [&C, TX, TD, R, TreeSeed, &GroundY, &TintAt]()
-				{
-					FRng TreeRng(TreeSeed, 1);
-					DrawWoodTree(C, TreeRng, TX, GroundY(TX, TD) + 1.f, R, TintAt(TD));
-				});
-			}
-		}
-		List.Flush();
-	}
-
-	/** Woodland: a grassy slope with dappled light, trees scattered all the way down it, ferns and an old wall. */
-	void PaintWoodland(FCanvas& C, uint32_t Seed)
-	{
-		FRng Rng(Seed, 41);
-		const int32_t W = C.W;
-		const std::vector<float> Ridge = MakeProfile(W, [&](float U)
-		{
-			const float Z = 152.f + 52.f * Signed(Fbm1(U, 3, 2, Seed ^ 0x61u)) + 16.f * Signed(Fbm1(U, 16, 2, Seed ^ 0x62u));
-			return std::min(215.f, std::max(92.f, Z));
-		});
-		const FNoiseField Big(C.T(170.f), C.T(60.f), W, 3, Seed ^ 0x63u);
-		const FNoiseField Medium(C.T(26.f), C.T(12.f), W, 2, Seed ^ 0x64u);
-		const FNoiseField Blades(C.T(2.5f), C.T(9.f), W, 2, Seed ^ 0x65u);
-		const FNoiseField Dapple(C.T(60.f), C.T(22.f), W, 2, Seed ^ 0x66u);
-		const FRGB Light{0.6f, 0.78f, 0.33f};
-		const FRGB Mid{0.41f, 0.64f, 0.23f};
-		const FRGB Deep{0.29f, 0.51f, 0.18f};
-
-		FillBelowProfile(C, Ridge, [&](int32_t X, int32_t Y, float Depth, float&)
-		{
-			const float FX = static_cast<float>(X);
-			const float FY = static_cast<float>(Y);
-			FRGB Col = Mix(Light, Mid, SmoothStep(0.f, 320.f, Depth));
-			Col = Mix(Col, Deep, SmoothStep(320.f, 900.f, Depth) * 0.8f);
-			Col = Mul(Col, 0.86f + 0.28f * Big(FX, FY));
-			Col = Mul(Col, 0.95f + 0.1f * Medium(FX, FY));
-			Col = Mul(Col, 0.96f + 0.08f * Blades(FX, FY));
-			// Sun breaking through the canopy in patches.
-			Col = Mul(Col, 0.88f + 0.24f * SmoothStep(0.45f, 0.7f, Dapple(FX, FY)));
-			Col = Mix(Col, Lighten(Light, 0.2f), SmoothStep(5.f, 0.f, Depth) * 0.5f);
-			return Mix(Col, HazeColor, 0.1f * SmoothStep(120.f, 0.f, Depth));
-		});
-
-		auto GroundY = [&](float X, float Depth) { return C.YOf(SampleProfile(Ridge, X) - Depth); };
-		auto TintAt = [](float Depth) { return FTint{HazeColor, 0.1f * SmoothStep(120.f, 0.f, Depth)}; };
-		auto SizeAt = [&](float X, float Depth) { return Persp(SampleProfile(Ridge, X) - Depth); };
-		// The woods hide what stands lower than this.
-		const float HiddenBelowZ = Ground::RowGroundZ[2] + 5.f;
-
-		FDrawList List;
-
-		// Undergrowth along the crest, with gaps.
-		for (float X = 0.f; X < W; X += C.T(9.f))
-		{
-			if (Fbm1((X + 0.5f) / W, 9, 2, Seed ^ 0x69u) < 0.4f)
-			{
-				continue;
-			}
-			const float Depth = Rng.Range(1.f, 5.f);
-			const float R = C.T(Rng.Range(30.f, 50.f)) * SizeAt(X, Depth);
-			const uint32_t BushSeed = Rng.Next();
-			List.Add(Depth, [&C, X, Depth, R, BushSeed, &GroundY, &TintAt]()
-			{
-				FRng BushRng(BushSeed, 10);
-				DrawCanopy(C, BushRng, X, GroundY(X, Depth) - R * 0.55f, R, FRGB{0.27f, 0.47f, 0.19f}, TintAt(Depth));
-			});
-		}
-
-		// An old dry-stone wall winding across the slope, just above the woods.
-		{
-			const float WallZ = HiddenBelowZ + 25.f;
-			const FRGB Stone{0.66f, 0.64f, 0.58f};
-			for (float X = 0.f; X < W; X += C.T(4.f))
-			{
-				const float U = (X + 0.5f) / W;
-				if (Fbm1(U, 6, 1, Seed ^ 0x67u) < 0.45f)
-				{
-					continue;
-				}
-				const float Depth = std::max(4.f, SampleProfile(Ridge, X) - WallZ - 15.f * Signed(Fbm1(U, 2, 2, Seed ^ 0x68u)));
-				const float Base = GroundY(X, Depth);
-				// Courses 3 units apart are about a twentieth of a horse at the nearest row.
-				const float S = 11.f * SizeAt(X, Depth);
-				const uint32_t StoneSeed = Rng.Next();
-				List.Add(Depth, [&C, X, Base, S, Stone, StoneSeed]()
-				{
-					FRng StoneRng(StoneSeed, 4);
-					FillRect(C, X - 0.5f, Base - C.T(9.f) * S, X + C.T(4.f) + 0.5f, Base, Mul(Stone, 0.45f));
-					FillRect(C, X - 0.5f, Base, X + C.T(4.f) + 0.5f, Base + C.T(2.5f) * S, ShadowInk, 0.2f);
-					for (int32_t Course = 0; Course < 3; ++Course)
-					{
-						const float SY = Base - (Course * 3.f + 1.8f) * C.T(1.f) * S;
-						const float SX = X + StoneRng.Range(0.f, C.T(4.f));
-						const FRGB Tone = Mul(Stone, StoneRng.Range(0.82f, 1.1f));
-						FillEllipse(C, SX, SY, C.T(2.6f) * S, C.T(1.7f) * S, Tone);
-						FillEllipse(C, SX - C.T(0.7f) * S, SY - C.T(0.6f) * S, C.T(1.2f) * S, C.T(0.7f) * S, Lighten(Tone, 0.25f), 0.7f);
-					}
-				});
-			}
-		}
-
-		// Trees scattered down the slope, a row at a time, more widely spaced than in the far wood.
-		for (float Depth = 0.f; Depth < 160.f; Depth += Rng.Range(28.f, 45.f))
-		{
-			float X = Rng.Range(0.f, C.T(300.f));
-			while (X < W)
-			{
-				const float TX = X;
-				const float TD = Depth + Rng.Range(-8.f, 8.f);
-				const float BaseZ = SampleProfile(Ridge, TX) - TD;
-				const float R = C.T(TreeSizeAt(BaseZ)) * Rng.Range(0.8f, 1.25f);
-				const uint32_t TreeSeed = Rng.Next();
-				X += R * Rng.Range(8.f, 20.f);
-				if (BaseZ < HiddenBelowZ)
-				{
-					continue;
-				}
-				List.Add(TD, [&C, TX, TD, R, TreeSeed, &GroundY, &TintAt]()
-				{
-					FRng TreeRng(TreeSeed, 8);
-					DrawWoodTree(C, TreeRng, TX, GroundY(TX, TD), R, TintAt(TD));
-				});
-			}
-		}
-
-		// Ferns on the woodland floor.
-		for (int32_t I = 0; I < 140; ++I)
-		{
-			const float X = Rng.Range(0.f, static_cast<float>(W));
-			const float Depth = Rng.Range(10.f, 160.f);
-			const float Size = C.T(Rng.Range(22.f, 30.f)) * SizeAt(X, Depth);
-			const float Shade = Rng.Range(0.9f, 1.05f);
-			const uint32_t FernSeed = Rng.Next();
-			List.Add(Depth, [&C, X, Depth, Size, Shade, FernSeed, &GroundY]()
-			{
-				FRng FernRng(FernSeed, 12);
-				PaintFern(C, FernRng, X, GroundY(X, Depth), Size, Shade);
-			});
-		}
-		List.Flush();
-	}
-
-	void PaintForeground(FCanvas& C, uint32_t Seed)
-	{
-		FRng Rng(Seed, 51);
-		const int32_t W = C.W;
-		const std::vector<float> Ridge = MakeProfile(W, [&](float U)
-		{
-			const float Crest = Ground::RowGroundZ[0] - 12.f;
-			const float Z = Crest + 14.f * Signed(Fbm1(U, 3, 2, Seed ^ 0x71u)) + 6.f * Signed(Fbm1(U, 19, 2, Seed ^ 0x72u));
-			return std::min(Crest + 20.f, std::max(Crest - 22.f, Z));
-		});
-		const FNoiseField Big(C.T(240.f), C.T(110.f), W, 3, Seed ^ 0x73u);
-		const FNoiseField Medium(C.T(40.f), C.T(22.f), W, 2, Seed ^ 0x74u);
-		const FNoiseField Streak(C.T(3.f), C.T(16.f), W, 2, Seed ^ 0x75u);
-		const FNoiseField Grain(C.T(1.5f), C.T(1.5f), W, 1, Seed ^ 0x76u);
-		const FRGB TurfLight{0.56f, 0.79f, 0.29f};
-		const FRGB TurfMid{0.39f, 0.65f, 0.2f};
-		const FRGB TurfDeep{0.22f, 0.46f, 0.13f};
-
-		FillBelowProfile(C, Ridge, [&](int32_t X, int32_t Y, float Depth, float&)
-		{
-			FRGB Col = Mix(TurfLight, TurfMid, SmoothStep(0.f, 260.f, Depth));
-			Col = Mix(Col, TurfDeep, SmoothStep(260.f, 950.f, Depth));
-			Col = Mul(Col, 0.86f + 0.26f * Big(static_cast<float>(X), static_cast<float>(Y)));
-			Col = Mul(Col, 0.94f + 0.12f * Medium(static_cast<float>(X), static_cast<float>(Y)));
-			Col = Mul(Col, 0.92f + 0.14f * Streak(static_cast<float>(X), static_cast<float>(Y)));
-			Col = Mul(Col, 0.96f + 0.08f * Grain(static_cast<float>(X), static_cast<float>(Y)));
-			return Col;
-		});
-
-		auto GroundY = [&](float X, float Depth) { return C.YOf(SampleProfile(Ridge, X) - Depth); };
-		auto Nearness = [](float Depth) { return SmoothStep(0.f, 900.f, Depth); };
-		auto GrassColor = [&](float Depth)
-		{
-			const FRGB Tones[] = {FRGB{0.62f, 0.83f, 0.33f}, FRGB{0.45f, 0.7f, 0.22f}, FRGB{0.3f, 0.55f, 0.16f}, FRGB{0.72f, 0.85f, 0.4f}, FRGB{0.25f, 0.47f, 0.14f}};
-			FRGB Col = Tones[Rng.IRange(0, 4)];
-			return Mix(Col, TurfDeep, SmoothStep(300.f, 900.f, Depth) * 0.5f);
-		};
-
-		// Scattered grass blades give the turf some texture.
-		for (int32_t I = 0; I < 9000; ++I)
-		{
-			const float X = Rng.Range(0.f, static_cast<float>(W));
-			const float Depth = Rng.Range(10.f, 1000.f);
-			const float N = Nearness(Depth);
-			const float Len = C.T(Lerp(5.f, 26.f, N)) * Rng.Range(0.7f, 1.3f);
-			DrawBlade(C, X, GroundY(X, Depth), Len, Rng.Range(-0.45f, 0.45f) * Len, C.T(Lerp(0.5f, 1.3f, N)), GrassColor(Depth), Rng.Range(0.55f, 0.9f));
-		}
-
-		// Rocks half sunk in the grass.
-		for (int32_t I = 0; I < 9; ++I)
-		{
-			const float X = Rng.Range(0.f, static_cast<float>(W));
-			const float Depth = Rng.Range(120.f, 750.f);
-			DrawRock(C, Rng, X, GroundY(X, Depth), C.T(Lerp(16.f, 64.f, Nearness(Depth))) * Rng.Range(0.8f, 1.2f));
-		}
-
-		// Tufts of taller grass with a little shadow at their base.
-		for (int32_t Tuft = 0; Tuft < 240; ++Tuft)
-		{
-			const float X = Rng.Range(0.f, static_cast<float>(W));
-			const float Depth = Rng.Range(40.f, 950.f);
-			const float N = Nearness(Depth);
-			const float Base = GroundY(X, Depth);
-			const float Len = C.T(Lerp(12.f, 52.f, N));
-			const float Spread = Len * 0.45f;
-			DrawGroundShadow(C, X - Spread * 0.3f, Base, Spread * 1.6f, FTint{}, 0.18f);
-			const int32_t Blades = Rng.IRange(9, 20);
-			for (int32_t I = 0; I < Blades; ++I)
-			{
-				const float Offset = Rng.Range(-1.f, 1.f);
-				const float BladeLen = Len * Rng.Range(0.55f, 1.1f) * (1.f - 0.35f * std::abs(Offset));
-				DrawBlade(C, X + Offset * Spread, Base + Rng.Range(0.f, 2.f), BladeLen, (Offset * 0.6f + Rng.Range(-0.3f, 0.3f)) * BladeLen, C.T(Lerp(0.8f, 2.f, N)), GrassColor(Depth));
-			}
-		}
-
-		// Wildflower clumps.
-		for (int32_t Clump = 0; Clump < 170; ++Clump)
-		{
-			const EFlower Type = static_cast<EFlower>(Rng.IRange(0, static_cast<int32_t>(EFlower::Count) - 1));
-			const float CX = Rng.Range(0.f, static_cast<float>(W));
-			const float CD = Rng.Range(15.f, 900.f);
-			const int32_t Count = Rng.IRange(5, 16);
-			const float Spread = C.T(Lerp(22.f, 120.f, Nearness(CD)));
-			for (int32_t I = 0; I < Count; ++I)
-			{
-				const float FX = CX + Rng.Range(-1.f, 1.f) * Spread;
-				const float FD = std::max(4.f, CD + Rng.Range(-0.35f, 0.35f) * Spread / C.D);
-				const float Size = C.T(Lerp(2.2f, 10.f, Nearness(FD))) * Rng.Range(0.8f, 1.2f);
-				DrawFlower(C, Rng, Type, FX, GroundY(FX, FD) - Size * 1.6f, Size);
-			}
-		}
-
-		// Bushes along the crest, some in flower.
-		for (int32_t I = 0; I < 8; ++I)
-		{
-			const float X = (I + Rng.Range(0.2f, 0.8f)) * W / 8.f;
-			const float R = C.T(Rng.Range(18.f, 30.f));
-			const float Base = GroundY(X, Rng.Range(2.f, 8.f));
-			DrawGroundShadow(C, X, Base, R * 1.6f, FTint{});
-			for (int32_t Part = 0; Part < 3; ++Part)
-			{
-				DrawCanopy(C, Rng, X + (Part - 1) * R * 0.8f, Base - R * Rng.Range(0.55f, 0.8f), R * Rng.Range(0.7f, 1.f), FRGB{0.27f, 0.52f, 0.2f}, FTint{});
-			}
-			if (Rng.Chance(0.6f))
-			{
-				const FRGB Blossom = Rng.Chance(0.5f) ? FRGB{0.98f, 0.62f, 0.75f} : FRGB{0.99f, 0.98f, 0.92f};
-				for (int32_t Bloom = 0; Bloom < 24; ++Bloom)
-				{
-					FillCircle(C, X + Rng.Range(-1.8f, 1.8f) * R, Base - R * Rng.Range(0.3f, 1.4f), C.T(Rng.Range(1.f, 1.8f)), Blossom, 0.9f);
-				}
-			}
-		}
-
-		// A thick fringe of blades along the crest so the silhouette reads as grass.
-		for (float X = 0.f; X < W; X += C.T(1.6f))
-		{
-			const float Depth = Rng.Range(0.f, 5.f);
-			const float Len = C.T(Rng.Range(5.f, 17.f));
-			DrawBlade(C, X + Rng.Range(-1.f, 1.f), GroundY(X, Depth) + 1.f, Len, Rng.Range(-0.55f, 0.55f) * Len, C.T(0.8f), GrassColor(Depth), Rng.Range(0.7f, 1.f));
-		}
-	}
-
-	/** Look of a wooded slope near the action (plane units). */
-	struct FSlopeStyle
-	{
-		/** Mean height of the crest, and how far it rises and falls. */
-		float RidgeZ;
-		float RidgeSwing;
-		/** Share of the trees standing down the slope rather than on the crest. */
-		float SlopeTrees;
-		uint32_t Salt;
-	};
-
-	/** A wooded slope: turf in dappled light, trees along the grassy crest and a few down the slope, ferns, bushes and flowers. */
-	void PaintWoodSlope(FCanvas& C, uint32_t Seed, const FSlopeStyle& Style)
-	{
-		FRng Rng(Seed, Style.Salt);
-		const int32_t W = C.W;
-		const std::vector<float> Ridge = MakeProfile(W, [&](float U)
-		{
-			return Style.RidgeZ + Style.RidgeSwing * Signed(Fbm1(U, 3, 2, Seed ^ 0x81u)) + Style.RidgeSwing * 0.35f * Signed(Fbm1(U, 17, 2, Seed ^ 0x82u));
-		});
-		const FNoiseField Big(C.T(220.f), C.T(90.f), W, 3, Seed ^ 0x83u);
-		const FNoiseField Medium(C.T(36.f), C.T(18.f), W, 2, Seed ^ 0x84u);
-		const FNoiseField Streak(C.T(3.f), C.T(14.f), W, 2, Seed ^ 0x85u);
-		const FNoiseField Dapple(C.T(90.f), C.T(30.f), W, 2, Seed ^ 0x86u);
-		const FRGB TurfLight{0.56f, 0.78f, 0.3f};
-		const FRGB TurfMid{0.4f, 0.64f, 0.21f};
-		const FRGB TurfDeep{0.25f, 0.48f, 0.15f};
-
-		FillBelowProfile(C, Ridge, [&](int32_t X, int32_t Y, float Depth, float&)
-		{
-			const float FX = static_cast<float>(X);
-			const float FY = static_cast<float>(Y);
-			FRGB Col = Mix(TurfLight, TurfMid, SmoothStep(0.f, 200.f, Depth));
-			Col = Mix(Col, TurfDeep, SmoothStep(200.f, 700.f, Depth));
-			Col = Mul(Col, 0.86f + 0.26f * Big(FX, FY));
-			Col = Mul(Col, 0.94f + 0.12f * Medium(FX, FY));
-			Col = Mul(Col, 0.93f + 0.12f * Streak(FX, FY));
-			Col = Mul(Col, 0.88f + 0.24f * SmoothStep(0.45f, 0.7f, Dapple(FX, FY)));
-			return Mix(Col, Lighten(TurfLight, 0.2f), SmoothStep(4.f, 0.f, Depth) * 0.4f);
-		});
-
-		auto GroundY = [&](float X, float Depth) { return C.YOf(SampleProfile(Ridge, X) - Depth); };
-		auto SizeAt = [&](float X, float Depth) { return Persp(SampleProfile(Ridge, X) - Depth); };
-		const FRGB GrassTones[] = {FRGB{0.6f, 0.82f, 0.32f}, FRGB{0.44f, 0.69f, 0.22f}, FRGB{0.3f, 0.55f, 0.16f}, FRGB{0.7f, 0.84f, 0.38f}};
-
-		for (int32_t I = 0; I < 4000; ++I)
-		{
-			const float X = Rng.Range(0.f, static_cast<float>(W));
-			const float Depth = Rng.Range(4.f, 500.f);
-			const float S = SizeAt(X, Depth);
-			const float Len = C.T(9.f * S) * Rng.Range(0.7f, 1.3f);
-			DrawBlade(C, X, GroundY(X, Depth), Len, Rng.Range(-0.45f, 0.45f) * Len, C.T(0.8f * S), GrassTones[Rng.IRange(0, 3)], Rng.Range(0.55f, 0.9f));
-		}
-
-		FDrawList List;
-
-		// Trees along the crest, and a few down the slope, with ferns at their feet.
-		for (float X = Rng.Range(0.f, C.T(600.f)); X < W;)
-		{
-			const float TX = X;
-			const float Depth = Rng.Chance(Style.SlopeTrees) ? Rng.Range(60.f, 260.f) : Rng.Range(2.f, 30.f);
-			const float R = C.T(TreeSizeAt(SampleProfile(Ridge, TX) - Depth)) * Rng.Range(0.8f, 1.2f);
-			const float FernSize = C.T(26.f) * SizeAt(TX, Depth);
-			const uint32_t TreeSeed = Rng.Next();
-			List.Add(Depth, [&C, TX, Depth, R, FernSize, TreeSeed, &GroundY]()
-			{
-				FRng TreeRng(TreeSeed, 13);
-				DrawWoodTree(C, TreeRng, TX, GroundY(TX, Depth), R, FTint{});
-				for (int32_t Fern = 0; Fern < 3; ++Fern)
-				{
-					const float FX = TX + TreeRng.Range(-0.8f, 0.8f) * R;
-					PaintFern(C, TreeRng, FX, GroundY(FX, Depth + TreeRng.Range(3.f, 15.f)), FernSize * TreeRng.Range(0.8f, 1.2f), TreeRng.Range(0.9f, 1.05f));
-				}
-			});
-			X += R * Rng.Range(3.f, 7.f);
-		}
-
-		// More ferns, bushes on the crest and clumps of wildflowers.
-		for (int32_t I = 0; I < 60; ++I)
-		{
-			const float X = Rng.Range(0.f, static_cast<float>(W));
-			const float Depth = Rng.Range(10.f, 400.f);
-			const float Size = C.T(26.f) * SizeAt(X, Depth) * Rng.Range(0.8f, 1.2f);
-			const float Shade = Rng.Range(0.9f, 1.05f);
-			const uint32_t FernSeed = Rng.Next();
-			List.Add(Depth, [&C, X, Depth, Size, Shade, FernSeed, &GroundY]()
-			{
-				FRng FernRng(FernSeed, 14);
-				PaintFern(C, FernRng, X, GroundY(X, Depth), Size, Shade);
-			});
-		}
-		for (int32_t I = 0; I < 10; ++I)
-		{
-			const float X = (I + Rng.Range(0.2f, 0.8f)) * W / 10.f;
-			const float Depth = Rng.Range(2.f, 10.f);
-			const float R = C.T(Rng.Range(30.f, 50.f)) * SizeAt(X, Depth);
-			const uint32_t BushSeed = Rng.Next();
-			List.Add(Depth, [&C, X, Depth, R, BushSeed, &GroundY]()
-			{
-				FRng BushRng(BushSeed, 15);
-				const float Base = GroundY(X, Depth);
-				DrawGroundShadow(C, X, Base, R * 1.6f, FTint{});
-				for (int32_t Part = 0; Part < 3; ++Part)
-				{
-					DrawCanopy(C, BushRng, X + (Part - 1) * R * 0.8f, Base - R * BushRng.Range(0.55f, 0.8f), R * BushRng.Range(0.7f, 1.f), FRGB{0.27f, 0.52f, 0.2f}, FTint{});
-				}
-			});
-		}
-		for (int32_t Clump = 0; Clump < 70; ++Clump)
-		{
-			const EFlower Type = static_cast<EFlower>(Rng.IRange(0, static_cast<int32_t>(EFlower::Count) - 1));
-			const float CX = Rng.Range(0.f, static_cast<float>(W));
-			const float CD = Rng.Range(10.f, 450.f);
-			const uint32_t ClumpSeed = Rng.Next();
-			const float Detail = SizeAt(CX, CD);
-			List.Add(CD, [&C, Type, CX, CD, ClumpSeed, Detail, &GroundY]()
-			{
-				FRng FlowerRng(ClumpSeed, 16);
-				const int32_t Count = FlowerRng.IRange(4, 10);
-				const float Spread = C.T(30.f * Detail);
-				for (int32_t I = 0; I < Count; ++I)
-				{
-					const float FX = CX + FlowerRng.Range(-1.f, 1.f) * Spread;
-					const float Size = C.T(4.f * Detail) * FlowerRng.Range(0.8f, 1.2f);
-					DrawFlower(C, FlowerRng, Type, FX, GroundY(FX, CD + FlowerRng.Range(-6.f, 6.f)) - Size * 1.6f, Size);
-				}
-			});
-		}
-		List.Flush();
-
-		// A fringe of blades along the crest so it reads as grass.
-		for (float X = 0.f; X < W; X += C.T(1.6f))
-		{
-			const float Depth = Rng.Range(0.f, 5.f);
-			const float S = SizeAt(X, Depth);
-			const float Len = C.T(Rng.Range(6.f, 18.f) * S);
-			DrawBlade(C, X + Rng.Range(-1.f, 1.f), GroundY(X, Depth) + 1.f, Len, Rng.Range(-0.55f, 0.55f) * Len, C.T(0.8f * S), GrassTones[Rng.IRange(0, 3)], Rng.Range(0.7f, 1.f));
-		}
-	}
-
-	/** The wooded crest just below the far row's ground. */
-	constexpr FSlopeStyle WoodsStyle{Ground::RowGroundZ[2] - 15.f, 14.f, 0.3f, 61u};
-	/** The grove just below the middle row's ground. */
-	constexpr FSlopeStyle GroveStyle{Ground::RowGroundZ[1] - 15.f, 14.f, 0.25f, 71u};
 
 	// ------------------------------------------------------------------------------------------
 	// Front trees: big trees right in front of the camera, drawn over the action. They are seen
@@ -2676,6 +2203,772 @@ namespace
 		return Style;
 	}
 
+	// ------------------------------------------------------------------------------------------
+	// Ground cover: grass, leafy weeds and bushes, painted blade by blade and leaf by leaf.
+	// Lengths are in texels unless they say otherwise.
+	// ------------------------------------------------------------------------------------------
+
+	/** Narrows [Lo, Hi] to the R for which Min <= K * R + Offset <= Max (empty: Lo > Hi). */
+	void ClipSlab(float K, float Offset, float Min, float Max, float& Lo, float& Hi)
+	{
+		if (std::abs(K) < 1e-6f)
+		{
+			if (Offset < Min || Offset > Max)
+			{
+				Lo = 1.f;
+				Hi = 0.f;
+			}
+			return;
+		}
+		float A = (Min - Offset) / K;
+		float B = (Max - Offset) / K;
+		if (K < 0.f)
+		{
+			std::swap(A, B);
+		}
+		Lo = std::max(Lo, A);
+		Hi = std::min(Hi, B);
+	}
+
+	/**
+	 * A leaf growing from its stalk at (X, Y) towards Angle (radians: 0 points right, -Tau / 4 straight up), widest
+	 * about two fifths of the way along. Blunt runs from 0.5 (round, like clover) to 1 (pointed), and Droop bends the
+	 * leaf down by that share of its length at the tip. The half facing the light is painted Lit and the other half
+	 * Shade, and big leaves get a darker midrib.
+	 */
+	void FillLeaf(FCanvas& C, float X, float Y, float Angle, float Len, float Width, const FRGB& Lit, const FRGB& Shade, float Blunt = 0.85f, float Droop = 0.f, float Alpha = 1.f)
+	{
+		Len = std::max(Len, 0.8f);
+		const float DX = std::cos(Angle);
+		const float DY = std::sin(Angle);
+		const float LitSide = DX * TreeLightY - DY * TreeLightX >= 0.f ? 1.f : -1.f;
+		const float Half = Width * 0.5f;
+		const float Round = Clamp01((1.f - Blunt) * 2.f);
+		const float Thin = std::min(1.f, Width);
+		const float Rib = Len > 10.f ? 0.7f : 0.f;
+		const float VeinGap = Len > 18.f && Width > 6.f ? std::max(3.f, Len / 8.f) : 0.f;
+		const FRGB RibCol = Mul(Shade, 0.75f);
+		// The midrib curves off its straight line by Bow * T * T (across the leaf), downwards on screen.
+		const float Bow = Droop * Len * (DX >= 0.f ? 1.f : -1.f);
+		const float EX = X + DX * Len;
+		const float EY = Y + DY * Len;
+		const float Reach = Half + 1.f + std::abs(Bow);
+		// Only the texels in the leaf's own strip, row by row: 0 <= U <= Len along it, |V| within its bowed half-width across.
+		const float VLo = -Half - 0.5f + std::min(0.f, Bow);
+		const float VHi = Half + 0.5f + std::max(0.f, Bow);
+		const int32_t Row0 = std::max(0, static_cast<int32_t>(std::floor(std::min(Y, EY) - Reach)));
+		const int32_t Row1 = std::min(C.H, static_cast<int32_t>(std::ceil(std::max(Y, EY) + Reach)));
+		for (int32_t PY = Row0; PY < Row1; ++PY)
+		{
+			const float RY = static_cast<float>(PY) + 0.5f - Y;
+			float Lo = std::min(X, EX) - Reach - X;
+			float Hi = std::max(X, EX) + Reach - X;
+			ClipSlab(DX, RY * DY, -0.5f, Len + 0.5f, Lo, Hi);
+			ClipSlab(-DY, RY * DX, VLo, VHi, Lo, Hi);
+			const int32_t Col0 = static_cast<int32_t>(std::ceil(X + Lo - 0.5f));
+			const int32_t Col1 = static_cast<int32_t>(std::floor(X + Hi - 0.5f));
+			for (int32_t PX = Col0; PX <= Col1; ++PX)
+			{
+				const float RX = static_cast<float>(PX) + 0.5f - X;
+				const float U = RX * DX + RY * DY;
+				const float T = Clamp01(U / Len);
+				const float V = RY * DX - RX * DY - Bow * T * T;
+				if (std::abs(V) > Half + 0.5f)
+				{
+					continue;
+				}
+				// A parabola skewed towards the stalk, rounded off for blunt leaves.
+				const float K = T * (1.5f - 0.5f * T);
+				const float Pointed = 4.f * K * (1.f - K);
+				const float Shape = Lerp(Pointed, std::sqrt(Pointed), Round);
+				const float Cov = Clamp01(Half * Shape - std::abs(V) + 0.5f) * Clamp01(U + 0.5f) * Clamp01(Len - U + 0.5f) * Thin;
+				if (Cov <= 0.f)
+				{
+					continue;
+				}
+				FRGB Col = Mix(Shade, Lit, SmoothStep(-0.8f, 0.8f, V * LitSide));
+				if (Rib > 0.f)
+				{
+					Col = Mix(Col, RibCol, Rib * Clamp01(0.75f - std::abs(V)) * (1.f - T));
+				}
+				if (VeinGap > 0.f)
+				{
+					// Side veins slanting from the midrib towards the tip, and a darker base.
+					const float Phase = (U - std::abs(V) * 1.4f) / VeinGap;
+					const float Off = std::abs(Phase - std::round(Phase)) * VeinGap;
+					Col = Mix(Col, RibCol, 0.4f * Clamp01(1.f - Off / 0.8f) * SmoothStep(0.5f, 1.5f, std::abs(V)) * (1.f - 0.6f * T));
+					Col = Mul(Col, 0.85f + 0.15f * SmoothStep(0.f, 0.4f, T));
+				}
+				C.Blend(PX, PY, Col, Cov * Alpha);
+			}
+		}
+	}
+
+	/** Where a blade ends, and the way it points there. */
+	struct FBladeTip
+	{
+		float X;
+		float Y;
+		float DX;
+		float DY;
+	};
+
+	/**
+	 * A grass blade from its root at (X, BaseY), rising Len and leaning Lean across at its tip, Width its radius at the
+	 * root. It shades from Root to Tip, and wide blades catch the light along one edge.
+	 */
+	FBladeTip PaintBlade(FCanvas& C, float X, float BaseY, float Len, float Lean, float Width, const FRGB& Root, const FRGB& Tip, float Alpha = 1.f)
+	{
+		// Blades rise, then arch over towards their lean, the tip dipping the more they bend.
+		const float Bend = Clamp01(std::abs(Lean) / std::max(Len, 1e-3f));
+		const float MidX = X + Lean * 0.2f;
+		const float MidY = BaseY - Len * 0.9f;
+		const float EndX = X + Lean;
+		const float EndY = BaseY - Len * (1.f - 0.5f * Bend * Bend);
+		const int32_t Segments = std::min(6, std::max(2, static_cast<int32_t>(Len / 8.f)));
+		const bool bEdge = Width > 1.2f;
+		float PrevX = X;
+		float PrevY = BaseY;
+		float PrevW = Width;
+		for (int32_t Segment = 1; Segment <= Segments; ++Segment)
+		{
+			const float T = static_cast<float>(Segment) / static_cast<float>(Segments);
+			const float U = 1.f - T;
+			const float PX = U * U * X + 2.f * U * T * MidX + T * T * EndX;
+			const float PY = U * U * BaseY + 2.f * U * T * MidY + T * T * EndY;
+			const float NextW = Width * (1.f - T) + 0.15f * T;
+			const FRGB Col = Mix(Root, Tip, std::sqrt(T - 0.5f / static_cast<float>(Segments)));
+			FillCapsule(C, PrevX, PrevY, PX, PY, PrevW, NextW, Col, Alpha);
+			if (bEdge && Segment > 1)
+			{
+				FillCapsule(C, PrevX - PrevW * 0.4f, PrevY, PX - NextW * 0.4f, PY, PrevW * 0.35f, NextW * 0.3f, Lighten(Col, 0.3f), Alpha * 0.6f);
+			}
+			PrevX = PX;
+			PrevY = PY;
+			PrevW = NextW;
+		}
+		const float TX = EndX - MidX;
+		const float TY = EndY - MidY;
+		const float TL = std::max(std::sqrt(TX * TX + TY * TY), 1e-3f);
+		return FBladeTip{EndX, EndY, TX / TL, TY / TL};
+	}
+
+	/** A low patch of clover about Size across, sometimes with a flower head or two. */
+	void PaintClover(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		DrawGroundShadow(C, X - Size * 0.3f, BaseY, Size * 0.9f, Tint, 0.2f);
+		const FRGB Lit{0.42f, 0.64f, 0.25f};
+		const FRGB Shade{0.19f, 0.39f, 0.13f};
+		const FRGB Pale{0.72f, 0.84f, 0.56f};
+		struct FSprig
+		{
+			float X;
+			float Y;
+			float Stalk;
+			float Leaflet;
+			float Turn;
+			float Light;
+		};
+		std::vector<FSprig> Sprigs;
+		const int32_t Count = Rng.IRange(8, 16);
+		for (int32_t I = 0; I < Count; ++I)
+		{
+			Sprigs.push_back(FSprig{X + Rng.Range(-0.55f, 0.55f) * Size, BaseY - Rng.Range(0.f, 0.12f) * Size, Size * Rng.Range(0.12f, 0.3f), Size * Rng.Range(0.09f, 0.13f), Rng.Range(-0.4f, 0.4f), Rng.Range(0.85f, 1.1f)});
+		}
+		// The farthest sprigs first.
+		std::sort(Sprigs.begin(), Sprigs.end(), [](const FSprig& A, const FSprig& B) { return A.Y < B.Y; });
+		const float StalkW = std::max(0.35f, Size * 0.008f);
+		for (const FSprig& Sprig : Sprigs)
+		{
+			const float TopX = Sprig.X + Sprig.Turn * Sprig.Stalk * 0.3f;
+			const float TopY = Sprig.Y - Sprig.Stalk;
+			FillCapsule(C, Sprig.X, Sprig.Y, TopX, TopY, StalkW, StalkW * 0.8f, Tint(Shade));
+			for (int32_t Lobe = 0; Lobe < 3; ++Lobe)
+			{
+				const float A = -Tau * 0.25f + Sprig.Turn + static_cast<float>(Lobe - 1) * 2.1f;
+				FillLeaf(C, TopX, TopY, A, Sprig.Leaflet, Sprig.Leaflet * 0.95f, Tint(Mul(Lit, Sprig.Light)), Tint(Mul(Shade, Sprig.Light)), 0.5f);
+				if (Sprig.Leaflet > 4.f)
+				{
+					// The pale chevron across each leaflet.
+					FillCircle(C, TopX + std::cos(A) * Sprig.Leaflet * 0.45f, TopY + std::sin(A) * Sprig.Leaflet * 0.45f, Sprig.Leaflet * 0.12f, Tint(Pale), 0.6f);
+				}
+			}
+		}
+		const int32_t Heads = Rng.IRange(0, 2);
+		for (int32_t I = 0; I < Heads; ++I)
+		{
+			const float HX = X + Rng.Range(-0.4f, 0.4f) * Size;
+			const float HY = BaseY - Size * Rng.Range(0.35f, 0.5f);
+			FillCapsule(C, HX + Rng.Range(-0.05f, 0.05f) * Size, BaseY, HX, HY, StalkW, StalkW * 0.8f, Tint(Shade));
+			const FRGB Head = Rng.Chance(0.5f) ? FRGB{0.86f, 0.5f, 0.68f} : FRGB{0.95f, 0.93f, 0.88f};
+			const float R = std::max(1.f, Size * 0.07f);
+			FillCircle(C, HX, HY, R, Tint(Mul(Head, 0.8f)));
+			for (int32_t Floret = 0; Floret < 8; ++Floret)
+			{
+				FillCircle(C, HX + Rng.Range(-0.8f, 0.4f) * R, HY + Rng.Range(-0.8f, 0.4f) * R, R * 0.35f, Tint(Lighten(Head, 0.2f)), 0.8f);
+			}
+		}
+	}
+
+	/** A tuft of grass about Size tall, rooted around (X, BaseY). */
+	void PaintGrassTuft(FCanvas& C, FRng& Rng, ETuft Kind, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		if (Kind == ETuft::Clover)
+		{
+			PaintClover(C, Rng, X, BaseY, Size, Tint);
+			return;
+		}
+		const bool bSedge = Kind == ETuft::Sedge;
+		const bool bSeeding = Kind == ETuft::Seeding;
+		const FRGB MeadowTips[] = {FRGB{0.62f, 0.8f, 0.3f}, FRGB{0.5f, 0.72f, 0.24f}, FRGB{0.72f, 0.84f, 0.38f}, FRGB{0.42f, 0.64f, 0.2f}};
+		const FRGB SedgeTips[] = {FRGB{0.4f, 0.6f, 0.36f}, FRGB{0.48f, 0.66f, 0.4f}, FRGB{0.33f, 0.53f, 0.3f}, FRGB{0.56f, 0.7f, 0.42f}};
+		const FRGB* Tips = bSedge ? SedgeTips : MeadowTips;
+		const FRGB Root = bSedge ? FRGB{0.07f, 0.19f, 0.11f} : FRGB{0.1f, 0.24f, 0.07f};
+		const FRGB Straw{0.8f, 0.76f, 0.47f};
+		const float Spread = Size * (bSedge ? 0.1f : 0.18f);
+		const float Width = std::max(0.45f, Size * (bSedge ? 0.026f : 0.017f));
+		const float Height = bSeeding ? Size * 0.75f : Size;
+		const int32_t Blades = std::min(44, static_cast<int32_t>(Size * (bSedge ? 0.2f : 0.35f)) + Rng.IRange(8, 14));
+		DrawGroundShadow(C, X - Spread * 0.5f, BaseY, Spread * 2.2f + Width * 4.f, Tint, 0.22f);
+		// The back half of the blades first, in shade, then the front half.
+		for (int32_t I = 0; I < Blades; ++I)
+		{
+			const float Shade = I < Blades / 2 ? 0.75f : 1.f;
+			const float Offset = Rng.Range(-1.f, 1.f);
+			const float Len = Height * Rng.Range(0.5f, 1.05f) * (1.f - 0.35f * std::abs(Offset));
+			const float Lean = (Offset * (bSedge ? 0.5f : 0.8f) + Rng.Range(-0.3f, 0.3f)) * Len;
+			const FRGB TipCol = (!bSedge && Rng.Chance(0.07f)) ? Straw : Tips[Rng.IRange(0, 3)];
+			PaintBlade(C, X + Offset * Spread, BaseY + Rng.Range(0.f, 1.5f), Len, Lean, Width * Rng.Range(0.8f, 1.2f), Tint(Mul(Root, Shade)), Tint(Mul(TipCol, Shade)));
+		}
+		if (bSedge && Rng.Chance(0.6f))
+		{
+			// Stiff stems topped with a few brown spikes.
+			const int32_t Stems = Rng.IRange(2, 4);
+			for (int32_t I = 0; I < Stems; ++I)
+			{
+				const float Offset = Rng.Range(-0.6f, 0.6f);
+				const FBladeTip End = PaintBlade(C, X + Offset * Spread, BaseY, Size * Rng.Range(1.05f, 1.3f), Offset * Size * 0.25f, std::max(0.4f, Width * 0.45f), Tint(Root), Tint(FRGB{0.45f, 0.56f, 0.3f}));
+				const float Along = std::atan2(End.DY, End.DX);
+				for (int32_t Spike = 0; Spike < 3; ++Spike)
+				{
+					const float Back = Size * 0.06f * static_cast<float>(Spike);
+					FillLeaf(C, End.X - End.DX * Back, End.Y - End.DY * Back, Along + (Spike % 2 == 0 ? -0.5f : 0.5f), Size * 0.09f, Size * 0.035f, Tint(FRGB{0.55f, 0.42f, 0.25f}), Tint(FRGB{0.32f, 0.22f, 0.13f}), 0.7f);
+				}
+			}
+		}
+		if (bSeeding)
+		{
+			// Flowering stems above the leaves: foxtails, or loose sprays of spikelets, straw-coloured or purplish.
+			const int32_t Stems = Rng.IRange(3, 7);
+			const bool bFoxtail = Rng.Chance(0.4f);
+			const FRGB Husk = Rng.Chance(0.5f) ? FRGB{0.82f, 0.76f, 0.52f} : FRGB{0.66f, 0.6f, 0.62f};
+			const FRGB StemCol{0.55f, 0.64f, 0.32f};
+			for (int32_t I = 0; I < Stems; ++I)
+			{
+				const float Offset = Rng.Range(-1.f, 1.f);
+				const float Len = Size * Rng.Range(1.1f, 1.5f);
+				const FBladeTip End = PaintBlade(C, X + Offset * Spread * 0.6f, BaseY, Len, (Offset * 0.3f + Rng.Range(-0.15f, 0.15f)) * Len, std::max(0.4f, Width * 0.4f), Tint(Root), Tint(StemCol));
+				if (bFoxtail)
+				{
+					const float Head = Size * 0.2f;
+					const float HX = End.X - End.DX * Head;
+					const float HY = End.Y - End.DY * Head;
+					FillCapsule(C, HX, HY, End.X, End.Y, std::max(0.6f, Size * 0.03f), std::max(0.45f, Size * 0.02f), Tint(FRGB{0.5f, 0.58f, 0.3f}));
+					for (int32_t Bristle = 0; Bristle < 10; ++Bristle)
+					{
+						const float T = Rng.F();
+						const float BX = Lerp(HX, End.X, T);
+						const float BY = Lerp(HY, End.Y, T);
+						const float A = Rng.Range(0.f, Tau);
+						const float Hair = Size * 0.05f;
+						FillCapsule(C, BX, BY, BX + std::cos(A) * Hair, BY + std::sin(A) * Hair, 0.3f, 0.25f, Tint(FRGB{0.8f, 0.82f, 0.56f}), 0.6f);
+					}
+				}
+				else
+				{
+					for (int32_t Spikelet = 0; Spikelet < 7; ++Spikelet)
+					{
+						const float Back = Size * Rng.Range(0.f, 0.3f);
+						const float SX = End.X - End.DX * Back;
+						const float SY = End.Y - End.DY * Back;
+						const float Hang = Tau * 0.25f + (Rng.Chance(0.5f) ? 1.f : -1.f) * Rng.Range(0.4f, 1.1f);
+						const float Stalk = Size * Rng.Range(0.04f, 0.09f);
+						const float HX = SX + std::cos(Hang) * Stalk;
+						const float HY = SY + std::sin(Hang) * Stalk;
+						FillCapsule(C, SX, SY, HX, HY, 0.3f, 0.25f, Tint(StemCol));
+						FillLeaf(C, HX, HY, Hang, Size * 0.08f, Size * 0.035f, Tint(Lighten(Husk, 0.15f)), Tint(Mul(Husk, 0.7f)), 0.6f);
+					}
+				}
+			}
+		}
+	}
+
+	/** A dandelion leaf: long and narrow, with teeth pointing back along it. */
+	void PaintToothedLeaf(FCanvas& C, float X, float Y, float Angle, float Len, float Width, const FRGB& Lit, const FRGB& Shade, float Droop)
+	{
+		FillLeaf(C, X, Y, Angle, Len, Width, Lit, Shade, 1.f, Droop);
+		// The teeth follow the midrib as FillLeaf bends it.
+		const float DX = std::cos(Angle);
+		const float DY = std::sin(Angle);
+		const float Bow = Droop * Len * (DX >= 0.f ? 1.f : -1.f);
+		for (int32_t Tooth = 1; Tooth <= 3; ++Tooth)
+		{
+			const float T = 0.2f * static_cast<float>(Tooth) + 0.1f;
+			const float TX = X + DX * Len * T - DY * Bow * T * T;
+			const float TY = Y + DY * Len * T + DX * Bow * T * T;
+			const float Along = Angle + std::atan(2.f * Bow * T / Len);
+			const float Lobe = Len * 0.2f * (1.1f - T);
+			FillLeaf(C, TX, TY, Along - 2.2f, Lobe, Lobe * 0.55f, Lit, Shade, 1.f);
+			FillLeaf(C, TX, TY, Along + 2.2f, Lobe, Lobe * 0.55f, Lit, Shade, 1.f);
+		}
+	}
+
+	/** A nettle: one to three stems with pairs of leaves crossing up them, about Size tall. */
+	void PaintNettle(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		DrawGroundShadow(C, X - Size * 0.1f, BaseY, Size * 0.5f, Tint, 0.22f);
+		const FRGB StemCol = Tint(FRGB{0.24f, 0.36f, 0.14f});
+		const int32_t Stems = Rng.IRange(1, 3);
+		for (int32_t Stem = 0; Stem < Stems; ++Stem)
+		{
+			const float Light = Rng.Range(0.85f, 1.1f);
+			const FRGB Lit = Tint(Mul(FRGB{0.33f, 0.52f, 0.18f}, Light));
+			const FRGB Shade = Tint(Mul(FRGB{0.12f, 0.27f, 0.08f}, Light));
+			const float FootX = X + Rng.Range(-0.15f, 0.15f) * Size;
+			const float Height = Size * Rng.Range(0.75f, 1.f);
+			const float TopX = FootX + Rng.Range(-0.15f, 0.15f) * Height;
+			const float TopY = BaseY - Height;
+			FillCapsule(C, FootX, BaseY, TopX, TopY, std::max(0.45f, Size * 0.013f), std::max(0.35f, Size * 0.006f), StemCol);
+			const int32_t Nodes = Rng.IRange(3, 5);
+			for (int32_t Node = 0; Node < Nodes; ++Node)
+			{
+				const float T = 0.3f + 0.65f * static_cast<float>(Node) / static_cast<float>(Nodes);
+				const float NX = Lerp(FootX, TopX, T);
+				const float NY = Lerp(BaseY, TopY, T);
+				// Broad leaves hanging from the stem in pairs, alternately side-on and facing us (foreshortened).
+				const float Len = Size * 0.3f * (1.1f - 0.4f * T) * (Node % 2 == 0 ? 1.f : 0.65f);
+				const float Tilt = 0.35f - 0.6f * T;
+				FillLeaf(C, NX, NY, Tilt + Rng.Range(-0.25f, 0.25f), Len * Rng.Range(0.8f, 1.1f), Len * 0.55f, Lit, Shade, 0.8f, Rng.Range(0.2f, 0.4f));
+				FillLeaf(C, NX, NY, Tau * 0.5f - Tilt + Rng.Range(-0.25f, 0.25f), Len * Rng.Range(0.8f, 1.1f), Len * 0.55f, Lit, Shade, 0.8f, Rng.Range(0.2f, 0.4f));
+			}
+			for (int32_t Bud = 0; Bud < 3; ++Bud)
+			{
+				FillLeaf(C, TopX, TopY + Size * 0.02f, -Tau * 0.25f + static_cast<float>(Bud - 1) * 0.6f, Size * 0.12f, Size * 0.06f, Lit, Shade, 0.8f, 0.2f);
+			}
+		}
+	}
+
+	/** Ivy creeping over the ground: a few runners about Size long with three-lobed leaves. */
+	void PaintIvyPatch(FCanvas& C, FRng& Rng, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		DrawGroundShadow(C, X - Size * 0.3f, BaseY, Size * 0.9f, Tint, 0.2f);
+		const FRGB StemCol = Tint(FRGB{0.3f, 0.25f, 0.15f});
+		const int32_t Runners = Rng.IRange(2, 4);
+		for (int32_t Runner = 0; Runner < Runners; ++Runner)
+		{
+			const float Dir = Rng.Chance(0.5f) ? -1.f : 1.f;
+			const float Len = Size * Rng.Range(0.5f, 0.9f);
+			const float Phase = Rng.Range(0.f, Tau);
+			const int32_t Leaves = Rng.IRange(4, 8);
+			float PrevX = X;
+			float PrevY = BaseY;
+			for (int32_t Node = 1; Node <= Leaves; ++Node)
+			{
+				const float T = static_cast<float>(Node) / static_cast<float>(Leaves);
+				const float LX = X + Dir * Len * T;
+				const float LY = BaseY - Size * 0.05f * (1.f + std::sin(T * 4.f + Phase));
+				FillCapsule(C, PrevX, PrevY, LX, LY, std::max(0.35f, Size * 0.008f), std::max(0.3f, Size * 0.006f), StemCol);
+				const float Leaf = Size * Rng.Range(0.1f, 0.15f) * (1.f - 0.4f * T);
+				const float A = -Tau * 0.25f + Rng.Range(-0.6f, 0.6f);
+				const float Light = Rng.Range(0.85f, 1.15f);
+				const FRGB Lit = Tint(Mul(FRGB{0.24f, 0.42f, 0.17f}, Light));
+				const FRGB Shade = Tint(Mul(FRGB{0.08f, 0.2f, 0.07f}, Light));
+				const float BX = LX + std::cos(A) * Leaf * 0.5f;
+				const float BY = LY + std::sin(A) * Leaf * 0.5f;
+				FillCapsule(C, LX, LY, BX, BY, std::max(0.3f, Size * 0.005f), std::max(0.3f, Size * 0.005f), StemCol);
+				FillLeaf(C, BX, BY, A - 0.95f, Leaf * 0.7f, Leaf * 0.55f, Lit, Shade, 0.8f);
+				FillLeaf(C, BX, BY, A + 0.95f, Leaf * 0.7f, Leaf * 0.55f, Lit, Shade, 0.8f);
+				FillLeaf(C, BX, BY, A, Leaf, Leaf * 0.65f, Lit, Shade, 0.85f);
+				if (Leaf > 5.f && Rng.Chance(0.4f))
+				{
+					// Glossy leaves catching the sun.
+					FillCircle(C, BX + std::cos(A) * Leaf * 0.4f - Leaf * 0.08f, BY + std::sin(A) * Leaf * 0.4f, Leaf * 0.1f, Tint(FRGB{0.7f, 0.82f, 0.6f}), 0.4f);
+				}
+				PrevX = LX;
+				PrevY = LY;
+			}
+		}
+	}
+
+	/** A leafy weed about Size tall, rooted at (X, BaseY). */
+	void PaintWeed(FCanvas& C, FRng& Rng, EWeed Kind, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		if (Kind == EWeed::Nettle)
+		{
+			PaintNettle(C, Rng, X, BaseY, Size, Tint);
+			return;
+		}
+		if (Kind == EWeed::Ivy)
+		{
+			PaintIvyPatch(C, Rng, X, BaseY, Size, Tint);
+			return;
+		}
+		// A rosette seen from low down: leaves lying out to either side with their tips drooping, a few short upright
+		// ones behind them and a few foreshortened ones in front, pointing at us.
+		struct FLook
+		{
+			FRGB Lit;
+			FRGB Shade;
+			float Length;
+			float Ratio;
+			float Blunt;
+			float Stalk;
+			int32_t MinLeaves;
+			int32_t MaxLeaves;
+		};
+		const FLook Looks[] = {
+			{FRGB{0.4f, 0.6f, 0.2f}, FRGB{0.19f, 0.35f, 0.1f}, 0.7f, 0.44f, 0.8f, 0.1f, 6, 9},
+			{FRGB{0.36f, 0.56f, 0.2f}, FRGB{0.15f, 0.31f, 0.1f}, 0.6f, 0.36f, 0.9f, 0.06f, 5, 8},
+			{FRGB{0.4f, 0.62f, 0.21f}, FRGB{0.18f, 0.36f, 0.1f}, 0.62f, 0.22f, 1.f, 0.f, 6, 10},
+		};
+		const FLook& Look = Looks[static_cast<int32_t>(Kind)];
+		DrawGroundShadow(C, X - Size * 0.2f, BaseY, Size * 0.8f, Tint, 0.22f);
+		const FRGB StalkCol = Tint((Kind == EWeed::Dock && Rng.Chance(0.5f)) ? FRGB{0.48f, 0.22f, 0.15f} : Look.Shade);
+		struct FRosetteLeaf
+		{
+			float Angle;
+			float Len;
+			float Order;
+		};
+		std::vector<FRosetteLeaf> Rosette;
+		const int32_t Leaves = Rng.IRange(Look.MinLeaves, Look.MaxLeaves);
+		for (int32_t I = 0; I < Leaves; ++I)
+		{
+			const float Side = I % 2 == 0 ? 1.f : -1.f;
+			const float Pick = Rng.F();
+			if (Pick < 0.25f)
+			{
+				// Behind: rising steeply, foreshortened.
+				const float Rise = Rng.Range(0.9f, 1.35f);
+				Rosette.push_back(FRosetteLeaf{Side > 0.f ? -Rise : -Tau * 0.5f + Rise, Size * Look.Length * Rng.Range(0.5f, 0.7f), 0.f});
+			}
+			else if (Pick < 0.8f)
+			{
+				// Out to the side.
+				const float Rise = Rng.Range(0.05f, 0.6f);
+				Rosette.push_back(FRosetteLeaf{Side > 0.f ? -Rise : -Tau * 0.5f + Rise, Size * Look.Length * Rng.Range(0.8f, 1.1f), 1.f + Rng.F()});
+			}
+			else
+			{
+				// In front, pointing down towards us.
+				const float Fall = Rng.Range(0.35f, 0.9f);
+				Rosette.push_back(FRosetteLeaf{Side > 0.f ? Fall : Tau * 0.5f - Fall, Size * Look.Length * Rng.Range(0.45f, 0.65f), 3.f});
+			}
+		}
+		std::sort(Rosette.begin(), Rosette.end(), [](const FRosetteLeaf& A, const FRosetteLeaf& B) { return A.Order < B.Order; });
+		for (const FRosetteLeaf& Leaf : Rosette)
+		{
+			const float Light = Rng.Range(0.85f, 1.1f) * (Leaf.Order < 0.5f ? 0.8f : 1.f);
+			const FRGB Lit = Tint(Mul(Look.Lit, Light));
+			const FRGB Shade = Tint(Mul(Look.Shade, Light));
+			const float Stalk = Size * Look.Stalk;
+			const float LX = X + std::cos(Leaf.Angle) * Stalk;
+			const float LY = BaseY + std::sin(Leaf.Angle) * Stalk;
+			if (Stalk > 0.5f)
+			{
+				FillCapsule(C, X, BaseY, LX, LY, std::max(0.4f, Leaf.Len * Look.Ratio * 0.08f), std::max(0.35f, Leaf.Len * Look.Ratio * 0.06f), StalkCol);
+			}
+			const float Droop = Leaf.Order < 0.5f ? 0.35f : (Leaf.Order < 2.5f ? Rng.Range(0.12f, 0.3f) : 0.05f);
+			if (Kind == EWeed::Dandelion)
+			{
+				PaintToothedLeaf(C, LX, LY, Leaf.Angle, Leaf.Len, Leaf.Len * Look.Ratio, Lit, Shade, Droop);
+			}
+			else
+			{
+				FillLeaf(C, LX, LY, Leaf.Angle, Leaf.Len, Leaf.Len * Look.Ratio, Lit, Shade, Look.Blunt, Droop);
+			}
+		}
+
+		const float StemW = std::max(0.4f, Size * 0.012f);
+		if (Kind == EWeed::Dock && Rng.Chance(0.35f))
+		{
+			// A tall stalk hung with rusty seeds.
+			const FBladeTip End = PaintBlade(C, X, BaseY, Size * Rng.Range(1.3f, 1.8f), Rng.Range(-0.12f, 0.12f) * Size, StemW, Tint(FRGB{0.3f, 0.32f, 0.12f}), Tint(FRGB{0.5f, 0.3f, 0.15f}));
+			const float Spray = Size * 0.7f;
+			for (int32_t Seed = 0; Seed < 30; ++Seed)
+			{
+				const float Back = Spray * std::sqrt(Rng.F());
+				const float Out = Rng.Range(-0.12f, 0.12f) * Size * (Back / Spray);
+				FillCircle(C, End.X - End.DX * Back - End.DY * Out, End.Y - End.DY * Back + End.DX * Out, std::max(0.6f, Size * 0.016f), Tint(Rng.Chance(0.5f) ? FRGB{0.6f, 0.3f, 0.15f} : FRGB{0.42f, 0.2f, 0.1f}));
+			}
+		}
+		else if (Kind == EWeed::Plantain)
+		{
+			// Brown flower spikes ringed with pale stamens.
+			const int32_t Spikes = Rng.IRange(2, 4);
+			for (int32_t Spike = 0; Spike < Spikes; ++Spike)
+			{
+				const FBladeTip End = PaintBlade(C, X + Rng.Range(-0.05f, 0.05f) * Size, BaseY, Size * Rng.Range(1.f, 1.5f), Rng.Range(-0.25f, 0.25f) * Size, StemW, Tint(FRGB{0.18f, 0.32f, 0.1f}), Tint(FRGB{0.4f, 0.5f, 0.24f}));
+				const float Head = Size * 0.16f;
+				const float HX = End.X - End.DX * Head;
+				const float HY = End.Y - End.DY * Head;
+				FillCapsule(C, HX, HY, End.X, End.Y, std::max(0.6f, Size * 0.026f), std::max(0.45f, Size * 0.018f), Tint(FRGB{0.36f, 0.32f, 0.2f}));
+				for (int32_t Stamen = 0; Stamen < 6; ++Stamen)
+				{
+					const float SX = Lerp(HX, End.X, 0.2f) + Rng.Range(-1.f, 1.f) * Size * 0.04f;
+					FillCircle(C, SX, Lerp(HY, End.Y, 0.2f) + Rng.Range(-0.5f, 0.5f) * Size * 0.02f, std::max(0.5f, Size * 0.012f), Tint(FRGB{0.94f, 0.92f, 0.78f}), 0.9f);
+				}
+			}
+		}
+		else if (Kind == EWeed::Dandelion && Rng.Chance(0.7f))
+		{
+			const FBladeTip End = PaintBlade(C, X, BaseY, Size * Rng.Range(0.6f, 1.f), Rng.Range(-0.2f, 0.2f) * Size, StemW, Tint(FRGB{0.3f, 0.45f, 0.18f}), Tint(FRGB{0.45f, 0.58f, 0.25f}));
+			const float R = std::max(1.2f, Size * 0.1f);
+			if (Rng.Chance(0.6f))
+			{
+				// In flower: a shaggy yellow head.
+				for (int32_t Ray = 0; Ray < 16; ++Ray)
+				{
+					const float A = static_cast<float>(Ray) * Tau / 16.f;
+					FillCapsule(C, End.X, End.Y, End.X + std::cos(A) * R, End.Y + std::sin(A) * R * 0.7f, R * 0.14f, R * 0.18f, Tint(FRGB{0.99f, 0.82f, 0.12f}));
+				}
+				FillCircle(C, End.X, End.Y, R * 0.4f, Tint(FRGB{0.93f, 0.62f, 0.08f}));
+			}
+			else
+			{
+				// Gone to seed: a pale, see-through clock.
+				FillCircle(C, End.X, End.Y - R * 0.2f, R * 1.1f, Tint(FRGB{0.95f, 0.95f, 0.9f}), 0.35f);
+				for (int32_t Seed = 0; Seed < 20; ++Seed)
+				{
+					const float A = Rng.Range(0.f, Tau);
+					FillCapsule(C, End.X, End.Y - R * 0.2f, End.X + std::cos(A) * R * 1.1f, End.Y - R * 0.2f + std::sin(A) * R * 1.1f, 0.3f, 0.3f, Tint(FRGB{1.f, 1.f, 0.97f}), 0.5f);
+				}
+				FillCircle(C, End.X, End.Y - R * 0.2f, R * 0.18f, Tint(FRGB{0.6f, 0.55f, 0.4f}));
+			}
+		}
+	}
+
+	/** A spot over the front of a bush's mound, for its berries and flowers. */
+	FPt FrontOfMound(FRng& Rng, const std::vector<FLeafClump>& Clumps)
+	{
+		const FLeafClump& Clump = Clumps[static_cast<size_t>(Rng.IRange(0, static_cast<int32_t>(Clumps.size()) - 1))];
+		const float Around = Rng.Range(0.f, Tau);
+		const float Rho = std::sqrt(Rng.F()) * 0.8f;
+		return FPt{Clump.X + std::cos(Around) * Rho * Clump.R, Clump.Y + std::sin(Around) * Rho * Clump.R * Clump.Squash};
+	}
+
+	/** Five round petals round a centre (texels). */
+	void PaintBlossom(FCanvas& C, float X, float Y, float R, float Turn, const FRGB& Petal, const FRGB& Heart)
+	{
+		for (int32_t Petal5 = 0; Petal5 < 5; ++Petal5)
+		{
+			const float A = Turn + static_cast<float>(Petal5) * Tau / 5.f;
+			FillEllipse(C, X + std::cos(A) * R * 0.55f, Y + std::sin(A) * R * 0.45f, R * 0.5f, R * 0.42f, Mul(Petal, Petal5 < 2 ? 1.f : 0.9f));
+		}
+		FillCircle(C, X - R * 0.15f, Y - R * 0.15f, R * 0.3f, Lighten(Petal, 0.4f), 0.6f);
+		FillCircle(C, X, Y, std::max(0.5f, R * 0.22f), Heart);
+	}
+
+	void PaintBush(FCanvas& C, FRng& Rng, EBush Kind, float X, float BaseY, float Size, const FTint& Tint)
+	{
+		struct FLook
+		{
+			const FTones* Palette;
+			/** Leaf length over the bush's height, leaf width over its length, and how blunt the leaves are. */
+			float Leaf;
+			float Ratio;
+			float Blunt;
+			/** How many leaves deep the mound is. */
+			float Density;
+		};
+		const FLook Looks[] = {
+			{&ShrubLeaves, 0.085f, 0.5f, 0.85f, 1.5f},
+			{&IvyLeaves, 0.07f, 0.55f, 0.8f, 1.8f},
+			{&OakLeaves, 0.08f, 0.5f, 0.9f, 1.2f},
+			{&CherryLeaves, 0.065f, 0.55f, 0.75f, 1.5f},
+			{&LimeLeaves, 0.1f, 0.36f, 0.95f, 1.3f},
+		};
+		const FLook& Look = Looks[static_cast<int32_t>(Kind)];
+		const FTones Tones = VaryTones(Rng, *Look.Palette);
+		const float Wide = Size * Rng.Range(1.25f, 1.7f);
+		const float LeafLen = std::max(2.2f, Size * Look.Leaf * Rng.Range(0.85f, 1.15f));
+		DrawGroundShadow(C, X - Wide * 0.15f, BaseY, Wide * 0.75f, Tint, 0.32f);
+
+		// The mound: a row of clumps along the ground, a crowning one and a few between, lower towards the sides.
+		std::vector<FLeafClump> Clumps;
+		auto AddClump = [&](float Across, float Up, float R)
+		{
+			const float Rise = Up * (Size - 1.7f * R) * (1.f - 0.6f * Across * Across);
+			Clumps.push_back(FLeafClump{X + Across * std::max(0.f, Wide * 0.5f - R), BaseY - R * 0.8f - Rise, R, 0.85f, 1.f});
+		};
+		AddClump(Rng.Range(-0.1f, 0.1f), Rng.Range(0.85f, 1.f), Size * Rng.Range(0.33f, 0.38f));
+		const int32_t Footing = Rng.IRange(2, 3);
+		for (int32_t I = 0; I < Footing; ++I)
+		{
+			AddClump((static_cast<float>(I) + Rng.Range(0.3f, 0.7f)) / static_cast<float>(Footing) * 2.f - 1.f, 0.f, Size * Rng.Range(0.27f, 0.33f));
+		}
+		const int32_t Between = Rng.IRange(2, 4);
+		for (int32_t I = 0; I < Between; ++I)
+		{
+			AddClump(Rng.Range(-1.f, 1.f), Rng.Range(0.3f, 0.75f), Size * Rng.Range(0.28f, 0.35f));
+		}
+
+		// Stems from the root to each clump, then deep shade inside the mound, showing through the gaps between leaves.
+		const FRGB StemCol = Tint(Mix(BarkDark, BarkLight, 0.3f));
+		const float StemW = std::max(0.5f, Size * 0.022f);
+		for (const FLeafClump& Clump : Clumps)
+		{
+			FillCapsule(C, X + (Clump.X - X) * 0.25f, BaseY + 0.5f, Clump.X, Clump.Y, StemW, StemW * 0.5f, StemCol);
+		}
+		const FRGB Deep = Tint(Mix(Tones.Tone[0], Tones.Tone[1], 0.5f));
+		for (const FLeafClump& Clump : Clumps)
+		{
+			FillEllipse(C, Clump.X, Clump.Y + Clump.R * 0.05f, Clump.R * 0.86f, Clump.R * Clump.Squash * 0.86f, Deep);
+		}
+
+		if (Kind == EBush::Bramble)
+		{
+			// Canes arching out of the mound down to the ground, leafy all along, their roots hidden by the mound.
+			const FRGB Cane = Tint(FRGB{0.38f, 0.2f, 0.18f});
+			const int32_t Canes = Rng.IRange(2, 4);
+			for (int32_t I = 0; I < Canes; ++I)
+			{
+				const float Dir = I % 2 == 0 ? -1.f : 1.f;
+				const float AX = X + Dir * Wide * 0.15f;
+				const float AY = BaseY - Size * 0.35f;
+				const float KX = X + Dir * Wide * Rng.Range(0.4f, 0.5f);
+				const float KY = BaseY - Size * Rng.Range(0.65f, 0.85f);
+				const float EX = X + Dir * Wide * Rng.Range(0.6f, 0.72f);
+				const float EY = BaseY - Size * Rng.Range(0.f, 0.2f);
+				float PrevX = AX;
+				float PrevY = AY;
+				for (int32_t Step = 1; Step <= 12; ++Step)
+				{
+					const float T = static_cast<float>(Step) / 12.f;
+					const float U = 1.f - T;
+					const float PX = U * U * AX + 2.f * U * T * KX + T * T * EX;
+					const float PY = U * U * AY + 2.f * U * T * KY + T * T * EY;
+					FillCapsule(C, PrevX, PrevY, PX, PY, StemW * 0.6f * (1.f - 0.5f * T), StemW * 0.6f * (1.f - 0.5f * (T + 1.f / 12.f)), Cane);
+					// Leaves in threes, hanging from the cane.
+					const float Along = std::atan2(PY - PrevY, PX - PrevX);
+					const float Tone = 0.45f + Rng.Range(-0.12f, 0.12f) - 0.15f * T;
+					for (int32_t Leaflet = -1; Leaflet <= 1; ++Leaflet)
+					{
+						const float A = Along + static_cast<float>(Leaflet) * 0.9f + Rng.Range(-0.3f, 0.3f) + 0.6f * Dir;
+						FillLeaf(C, PX, PY, A, LeafLen * (Leaflet == 0 ? 1.15f : 0.9f), LeafLen * 0.5f, Tint(SampleTones(Tones, Tone + 0.12f)), Tint(SampleTones(Tones, Tone - 0.12f)), 0.9f, 0.15f);
+					}
+					PrevX = PX;
+					PrevY = PY;
+				}
+			}
+		}
+
+		// Leaves all over the mound, from the back to the front and low down.
+		struct FBushLeaf
+		{
+			float X;
+			float Y;
+			float Angle;
+			float Len;
+			float Tone;
+			float Key;
+		};
+		std::vector<float> Areas;
+		float Total = 0.f;
+		for (const FLeafClump& Clump : Clumps)
+		{
+			Total += Clump.R * Clump.R * Clump.Squash;
+			Areas.push_back(Total);
+		}
+		const int32_t Leaves = std::min(3000, static_cast<int32_t>(Look.Density * Total * 3.14f / (LeafLen * LeafLen * Look.Ratio * 0.6f)));
+		std::vector<FBushLeaf> Items;
+		Items.reserve(static_cast<size_t>(Leaves));
+		for (int32_t I = 0; I < Leaves; ++I)
+		{
+			const float Pick = Rng.F() * Total;
+			size_t Index = 0;
+			while (Index + 1 < Areas.size() && Areas[Index] < Pick)
+			{
+				++Index;
+			}
+			const FLeafClump& Clump = Clumps[Index];
+			const float Around = Rng.Range(0.f, Tau);
+			const float Rho = std::sqrt(Rng.F());
+			const float NX = std::cos(Around) * Rho;
+			const float NY = std::sin(Around) * Rho;
+			const float NZ = std::sqrt(std::max(0.f, 1.f - Rho * Rho));
+			const float LX = Clump.X + NX * Clump.R * 0.9f;
+			const float LY = Clump.Y + NY * Clump.R * 0.9f * Clump.Squash;
+			// Leaves round the edge point outwards and the ones facing us any way; all of them droop a little.
+			float Angle = Around + Rng.Range(-1.f, 1.f) * (0.5f + 1.6f * NZ);
+			Angle += 0.3f * std::cos(Angle);
+			const float Diffuse = NX * TreeLightX + NY * TreeLightY + NZ * TreeLightZ;
+			const float Low = SmoothStep(BaseY - Size * 0.55f, BaseY, LY);
+			const float Tone = 0.4f + 0.42f * Diffuse + Rng.Range(-0.1f, 0.1f) - 0.22f * Low - 0.1f * (1.f - NZ);
+			const float Key = NZ + 0.6f * (LY - (BaseY - Size)) / Size + Rng.Range(-0.15f, 0.15f);
+			Items.push_back(FBushLeaf{LX, LY, Angle, LeafLen * Rng.Range(0.75f, 1.2f), Tone, Key});
+		}
+		std::sort(Items.begin(), Items.end(), [](const FBushLeaf& A, const FBushLeaf& B) { return A.Key < B.Key; });
+		for (const FBushLeaf& Item : Items)
+		{
+			FillLeaf(C, Item.X, Item.Y, Item.Angle, Item.Len, Item.Len * Look.Ratio, Tint(SampleTones(Tones, Item.Tone + 0.12f)), Tint(SampleTones(Tones, Item.Tone - 0.12f)), Look.Blunt, 0.12f);
+			if (Kind == EBush::Holly && Item.Tone > 0.55f && Item.Len > 4.f)
+			{
+				// Glossy leaves catching the sun.
+				FillCircle(C, Item.X + std::cos(Item.Angle) * Item.Len * 0.45f, Item.Y + std::sin(Item.Angle) * Item.Len * 0.45f, Item.Len * 0.1f, Tint(FRGB{0.78f, 0.88f, 0.7f}), 0.5f);
+			}
+		}
+
+		// Berries and flowers over the front.
+		const float Bead = std::max(0.7f, LeafLen * 0.17f);
+		if (Kind == EBush::Holly || Kind == EBush::Bramble)
+		{
+			const int32_t Clusters = Rng.IRange(5, 12);
+			for (int32_t I = 0; I < Clusters; ++I)
+			{
+				const FPt Spot = FrontOfMound(Rng, Clumps);
+				const int32_t Berries = Rng.IRange(2, 4);
+				for (int32_t Berry = 0; Berry < Berries; ++Berry)
+				{
+					const float BX = Spot.X + Rng.Range(-1.2f, 1.2f) * Bead;
+					const float BY = Spot.Y + Rng.Range(-1.2f, 1.2f) * Bead;
+					const FRGB Fruit = Kind == EBush::Holly ? FRGB{0.8f, 0.08f, 0.07f} : (Rng.Chance(0.55f) ? FRGB{0.12f, 0.06f, 0.1f} : FRGB{0.72f, 0.12f, 0.16f});
+					FillCircle(C, BX, BY, Bead, Tint(Fruit));
+					FillCircle(C, BX - Bead * 0.35f, BY - Bead * 0.35f, Bead * 0.3f, Tint(Lighten(Fruit, 0.6f)), 0.8f);
+				}
+			}
+		}
+		if (Kind == EBush::Bramble || Kind == EBush::Rose)
+		{
+			const int32_t Flowers = Kind == EBush::Rose ? Rng.IRange(6, 14) : Rng.IRange(2, 5);
+			const FRGB Petal = (Kind == EBush::Rose && Rng.Chance(0.65f)) ? FRGB{0.96f, 0.64f, 0.75f} : FRGB{0.99f, 0.93f, 0.94f};
+			for (int32_t I = 0; I < Flowers; ++I)
+			{
+				const FPt Spot = FrontOfMound(Rng, Clumps);
+				PaintBlossom(C, Spot.X, Spot.Y, LeafLen * Rng.Range(0.45f, 0.6f), Rng.Range(0.f, Tau), Tint(Petal), Tint(FRGB{0.98f, 0.8f, 0.3f}));
+			}
+		}
+		if (Kind == EBush::Elder)
+		{
+			// Flat heads of tiny cream flowers.
+			const int32_t Heads = Rng.IRange(3, 7);
+			for (int32_t I = 0; I < Heads; ++I)
+			{
+				const FPt Spot = FrontOfMound(Rng, Clumps);
+				const float HW = LeafLen * 0.9f;
+				for (int32_t Floret = 0; Floret < 30; ++Floret)
+				{
+					const float A = Rng.Range(0.f, Tau);
+					const float D = std::sqrt(Rng.F());
+					const float FX = Spot.X + std::cos(A) * D * HW;
+					const float FY = Spot.Y + std::sin(A) * D * HW * 0.4f;
+					const bool bShaded = std::cos(A) * D > 0.3f && std::sin(A) > 0.f;
+					FillCircle(C, FX, FY, std::max(0.5f, LeafLen * 0.09f), Tint(bShaded ? FRGB{0.78f, 0.76f, 0.62f} : FRGB{0.98f, 0.96f, 0.86f}));
+				}
+			}
+		}
+	}
+
 	/** Roots flaring from the foot of a trunk into the ground. */
 	void PaintRoots(FCanvas& C, FRng& Rng, float X, float BaseY, float TrunkR, EBark Bark, uint32_t Seed, const FTint& Tint, float TexScale)
 	{
@@ -3305,6 +3598,682 @@ namespace
 			}
 		}
 	}
+	// ------------------------------------------------------------------------------------------
+	// The field: bare ground on a layer of its own, and everything growing on it painted one
+	// picture at a time, so each thing can scroll at the speed of the ground under its foot.
+	// ------------------------------------------------------------------------------------------
+
+	/** Colour of the bare ground at height Z: hazy at the far edge, deeper green towards the camera. */
+	FRGB GroundColorAt(float Z)
+	{
+		const FRGB Far{0.58f, 0.75f, 0.33f};
+		const FRGB Mid{0.47f, 0.69f, 0.25f};
+		const FRGB Near{0.38f, 0.62f, 0.2f};
+		FRGB Col = Mix(Mid, Far, SmoothStep(0.f, 400.f, Z));
+		Col = Mix(Col, Near, SmoothStep(-100.f, -1100.f, Z));
+		return Mix(Col, HazeColor, 0.42f * SmoothStep(240.f, Field::FarEdgeZ + 10.f, Z));
+	}
+
+	/** The ground: plain colour down the slope, under a gently rolling far edge. */
+	void PaintFieldGround(FCanvas& C, uint32_t Seed)
+	{
+		const std::vector<float> Ridge = MakeProfile(C.W, [&](float U)
+		{
+			return Field::FarEdgeZ + 10.f + 7.f * Signed(Fbm1(U, 5, 2, Seed ^ 0x91u)) + 3.f * Signed(Fbm1(U, 29, 2, Seed ^ 0x92u));
+		});
+		FillBelowProfile(C, Ridge, [&](int32_t, int32_t Y, float Depth, float&)
+		{
+			// Lit along the very edge, where the grass catches the light against the hills.
+			return Mix(GroundColorAt(C.ZOf(Y + 0.5f)), Lighten(GroundColorAt(Field::FarEdgeZ), 0.25f), SmoothStep(3.f, 0.f, Depth) * 0.5f);
+		});
+	}
+
+	/** Scale of a horse at the nearest row: the plant sizes below are given at that scale, as on the old layers. */
+	constexpr float NearRowScale = Ground::ScaleAt(Ground::RowGroundZ[0]);
+
+	/** Height of the ground at which things have the given scale. */
+	float ZAtScale(float Scale)
+	{
+		return Ground::HorizonZ - Scale * Ground::ScaleDepth;
+	}
+
+	enum class EThing : int32_t
+	{
+		Tree,
+		Bush,
+		Tuft,
+		Weed,
+		Fern,
+		Flowers,
+		Rock,
+		Grass,
+		Turf,
+		Count
+	};
+
+	/**
+	 * A set of pictures painted for one stretch of the field: at the scale of its nearest things, so they never show
+	 * blown up, with the haze of its distance. Pools that share a PageGroup are packed together.
+	 */
+	struct FPool
+	{
+		float Scale;
+		/** Texels per plane unit at that scale. */
+		float Density;
+		float Haze;
+		int32_t PageGroup;
+		/** Variants of each kind of thing. */
+		int32_t Variants[static_cast<int32_t>(EThing::Count)];
+	};
+
+	enum class EPool : int32_t
+	{
+		/** Trees of the far wood near its edge, and those further down. */
+		HazyTrees,
+		FarTrees,
+		/** Trees of the woods by the far row, and of the grove by the middle row. */
+		MidTrees,
+		NearTrees,
+		/** Everything else, from the far edge to the far row, to the middle row, then to the camera. */
+		FarCover,
+		MidCover,
+		NearCover,
+		Count
+	};
+
+	//                               Tree Bush Tuft Weed Fern Flwr Rock Grass Turf
+	const FPool Pools[] = {
+		{Ground::ScaleAt(300.f), 1.f, 0.28f, 0, {8, 0, 0, 0, 0, 0, 0, 0, 0}},
+		{Ground::ScaleAt(65.f), 1.f, 0.1f, 0, {12, 0, 0, 0, 0, 0, 0, 0, 0}},
+		{Ground::ScaleAt(-230.f), 0.75f, 0.f, 1, {10, 0, 0, 0, 0, 0, 0, 0, 0}},
+		{Ground::ScaleAt(-570.f), 0.65f, 0.f, 2, {7, 0, 0, 0, 0, 0, 0, 0, 0}},
+		{Ground::ScaleAt(150.f), 1.f, 0.14f, 0, {0, 6, 8, 5, 3, 6, 2, 8, 5}},
+		{Ground::ScaleAt(-290.f), 0.85f, 0.03f, 1, {0, 10, 14, 10, 5, 8, 3, 10, 6}},
+		{Ground::ScaleAt(-1250.f), 0.65f, 0.f, 2, {0, 12, 16, 12, 5, 10, 4, 12, 6}},
+	};
+	static_assert(sizeof(Pools) / sizeof(Pools[0]) == static_cast<size_t>(EPool::Count), "One pool spec per EPool");
+
+	/** The pool of ground cover painted for things standing at height Z. */
+	EPool CoverPoolAt(float Z)
+	{
+		return Z >= 150.f ? EPool::FarCover : (Z >= -290.f ? EPool::MidCover : EPool::NearCover);
+	}
+
+	/** One picture to paint. */
+	struct FSpriteJob
+	{
+		EThing Thing = EThing::Tree;
+		EPool Pool = EPool::FarCover;
+		int32_t Kind = 0;
+		uint32_t Seed = 0;
+		/** The main size of the thing, in texels (see PaintThing). */
+		float Size = 0.f;
+		/** Painted picture, cropped, and where its foot is in it. */
+		int32_t W = 0;
+		int32_t H = 0;
+		float FootX = 0.f;
+		float FootY = 0.f;
+		std::vector<uint8_t> BGRA;
+		/** Something was painted against the edge of the canvas, so the picture may be cut. */
+		bool bClipped = false;
+	};
+
+	/** A patch of grass: blades rooted all over a flat ellipse, the outer ones shorter. */
+	void PaintGrassPatch(FCanvas& C, FRng& Rng, float CX, float BaseY, float HalfW, float Band, float Blade, const FTint& Tint)
+	{
+		struct FRoot
+		{
+			float X, Y, R;
+		};
+		const float Spacing = std::max(1.8f, Blade * 0.13f);
+		const int32_t Count = static_cast<int32_t>(3.14159f * HalfW * Band * 0.5f / (Spacing * Spacing));
+		std::vector<FRoot> Roots;
+		Roots.reserve(static_cast<size_t>(Count));
+		for (int32_t I = 0; I < Count; ++I)
+		{
+			const float A = Rng.Range(0.f, Tau);
+			const float R = std::sqrt(Rng.F());
+			// Thinner towards the rim, so the patch melts into the bare ground.
+			if (Rng.F() < SmoothStep(0.55f, 1.f, R))
+			{
+				continue;
+			}
+			Roots.push_back(FRoot{CX + std::cos(A) * R * HalfW, BaseY - Band * 0.5f + std::sin(A) * R * Band * 0.5f, R});
+		}
+		std::sort(Roots.begin(), Roots.end(), [](const FRoot& A, const FRoot& B) { return A.Y < B.Y; });
+		const FRGB Tones[] = {FRGB{0.56f, 0.8f, 0.3f}, FRGB{0.44f, 0.7f, 0.23f}, FRGB{0.33f, 0.58f, 0.18f}, FRGB{0.64f, 0.82f, 0.36f}, FRGB{0.5f, 0.72f, 0.26f}};
+		const FRGB Sun{0.86f, 0.9f, 0.5f};
+		const FRGB PatchTone = Tones[Rng.IRange(0, 4)];
+		for (const FRoot& Root : Roots)
+		{
+			const FRGB Base = Mix(PatchTone, Tones[Rng.IRange(0, 4)], 0.6f);
+			const float Len = Blade * Rng.Range(0.55f, 1.25f) * (1.f - 0.5f * Root.R * Root.R);
+			const FRGB Low = Tint(Mul(Base, Rng.Range(0.62f, 0.8f)));
+			const FRGB Tip = Tint(Mix(Mul(Base, Rng.Range(1.f, 1.18f)), Sun, Rng.Range(0.f, 0.22f)));
+			PaintBlade(C, Root.X, Root.Y, Len, Rng.Range(-0.5f, 0.5f) * Len, std::max(0.45f, Blade * 0.032f), Low, Tip, Rng.Range(0.75f, 1.f));
+		}
+	}
+
+	/** A patch of lighter, darker or drier turf lying on the ground, with a soft, ragged rim. */
+	void PaintTurfPatch(FCanvas& C, FRng& Rng, float CX, float CY, float RX, float RY, const FTint& Tint)
+	{
+		const FRGB Colors[] = {FRGB{0.64f, 0.83f, 0.35f}, FRGB{0.27f, 0.47f, 0.15f}, FRGB{0.7f, 0.74f, 0.38f}, FRGB{0.36f, 0.63f, 0.2f}, FRGB{0.22f, 0.38f, 0.16f}};
+		const float Alphas[] = {0.4f, 0.32f, 0.34f, 0.36f, 0.28f};
+		const int32_t Pick = Rng.IRange(0, 4);
+		const FRGB Col = Tint(Colors[Pick]);
+		const uint32_t EdgeSeed = Rng.Next();
+		ForBox(C, CX - RX, CY - RY, CX + RX, CY + RY, [&](int32_t X, int32_t Y, float PX, float PY)
+		{
+			const float DX = (PX - CX) / RX;
+			const float DY = (PY - CY) / RY;
+			const float Angle = std::atan2(DY, DX) / Tau + 0.5f;
+			const float Rim = 0.72f + 0.28f * Noise1(Angle * 7.f, 7, EdgeSeed);
+			const float R = std::sqrt(DX * DX + DY * DY) / Rim;
+			C.Blend(X, Y, Col, Alphas[Pick] * SmoothStep(1.f, 0.15f, R));
+		});
+	}
+
+	/**
+	 * Paints a job's thing standing at (X, BaseY). Size is the crown radius of a tree, the height of a bush, tuft or
+	 * weed, the size of a fern or rock, the spread of a clump of flowers, the half width of a grass or turf patch.
+	 */
+	void PaintThing(FCanvas& C, const FSpriteJob& Job, float X, float BaseY)
+	{
+		FRng Rng(Job.Seed, 23);
+		const FTint Tint{HazeColor, Pools[static_cast<int32_t>(Job.Pool)].Haze};
+		switch (Job.Thing)
+		{
+		case EThing::Tree:
+			PaintWoodTreeDetailed(C, Rng, static_cast<EWoodTree>(Job.Kind), X, BaseY, Job.Size, Tint);
+			break;
+		case EThing::Bush:
+			PaintBush(C, Rng, static_cast<EBush>(Job.Kind), X, BaseY, Job.Size, Tint);
+			break;
+		case EThing::Tuft:
+			PaintGrassTuft(C, Rng, static_cast<ETuft>(Job.Kind), X, BaseY, Job.Size, Tint);
+			break;
+		case EThing::Weed:
+			PaintWeed(C, Rng, static_cast<EWeed>(Job.Kind), X, BaseY, Job.Size, Tint);
+			break;
+		case EThing::Fern:
+			PaintFern(C, Rng, X, BaseY, Job.Size, Rng.Range(0.9f, 1.05f) * (1.f - Tint.Amount * 0.3f));
+			break;
+		case EThing::Flowers:
+		{
+			const EFlower Type = static_cast<EFlower>(Job.Kind);
+			const int32_t Count = Rng.IRange(4, 11);
+			const float FlowerSize = Job.Size * 0.14f;
+			struct FHead
+			{
+				float X, Y;
+			};
+			std::vector<FHead> Heads;
+			for (int32_t I = 0; I < Count; ++I)
+			{
+				Heads.push_back(FHead{X + Rng.Range(-1.f, 1.f) * Job.Size, BaseY - Rng.Range(0.f, 0.5f) * Job.Size});
+			}
+			std::sort(Heads.begin(), Heads.end(), [](const FHead& A, const FHead& B) { return A.Y < B.Y; });
+			for (const FHead& Head : Heads)
+			{
+				const float Size = FlowerSize * Rng.Range(0.8f, 1.2f);
+				DrawFlower(C, Rng, Type, Head.X, Head.Y - Size * 1.6f, Size);
+			}
+			break;
+		}
+		case EThing::Rock:
+			DrawRock(C, Rng, X, BaseY, Job.Size);
+			break;
+		case EThing::Grass:
+			PaintGrassPatch(C, Rng, X, BaseY, Job.Size, Job.Size * 0.3f, Job.Size * 0.11f, Tint);
+			break;
+		case EThing::Turf:
+		default:
+			PaintTurfPatch(C, Rng, X, BaseY - Job.Size * 0.2f, Job.Size, Job.Size * 0.2f, Tint);
+			break;
+		}
+	}
+
+	/** Paints a job on a canvas big enough for it, then crops the picture to what was painted. */
+	void PaintJob(FSpriteJob& Job)
+	{
+		const float S = Job.Size;
+		// Room around the foot: left/right, above, below.
+		float Side = S;
+		float Above = S;
+		float Below = S * 0.2f;
+		switch (Job.Thing)
+		{
+		case EThing::Tree: Side = S * 1.9f; Above = S * 4.7f; Below = S * 0.45f; break;
+		case EThing::Bush: Side = S * 1.4f; Above = S * 1.4f; Below = S * 0.3f; break;
+		case EThing::Tuft: Side = S * 1.2f; Above = S * 1.7f; Below = S * 0.2f; break;
+		case EThing::Weed: Side = S * 1.4f; Above = S * 1.9f; Below = S * 0.3f; break;
+		case EThing::Fern: Side = S * 1.4f; Above = S * 1.3f; Below = S * 0.3f; break;
+		case EThing::Flowers: Side = S * 1.3f; Above = S * 0.9f; Below = S * 0.45f; break;
+		case EThing::Rock: Side = S * 1.f; Above = S * 0.9f; Below = S * 0.3f; break;
+		case EThing::Grass: Side = S * 1.2f; Above = S * 0.5f; Below = S * 0.1f; break;
+		case EThing::Turf: default: Side = S * 1.1f; Above = S * 0.5f; Below = S * 0.1f; break;
+		}
+		const float Pad = 4.f;
+		FLayerSpec Spec;
+		Spec.Width = static_cast<int32_t>(std::ceil(Side * 2.f + Pad * 2.f));
+		Spec.Height = static_cast<int32_t>(std::ceil(Above + Below + Pad * 2.f));
+		Spec.TexelsPerUnit = Pools[static_cast<int32_t>(Job.Pool)].Density;
+		Spec.bTileX = false;
+		const float FootX = Spec.Width * 0.5f;
+		const float FootY = Pad + Above;
+		// Place the canvas where the pool's nearest things stand, for painters that look at plane heights.
+		Spec.TopZ = ZAtScale(Pools[static_cast<int32_t>(Job.Pool)].Scale) + FootY / Spec.TexelsPerUnit;
+		Spec.LeftX = -FootX / Spec.TexelsPerUnit;
+		FCanvas C(Spec, FRGB{0.3f, 0.5f, 0.2f}, 0.f);
+		PaintThing(C, Job, FootX, FootY);
+
+		// Crop to the painted texels, plus a ring for BleedEdges.
+		int32_t X0 = C.W;
+		int32_t Y0 = C.H;
+		int32_t X1 = -1;
+		int32_t Y1 = -1;
+		for (int32_t Y = 0; Y < C.H; ++Y)
+		{
+			for (int32_t X = 0; X < C.W; ++X)
+			{
+				if (C.Px[(static_cast<size_t>(Y) * C.W + X) * 4 + 3] > 0.004f)
+				{
+					X0 = std::min(X0, X);
+					X1 = std::max(X1, X);
+					Y0 = std::min(Y0, Y);
+					Y1 = std::max(Y1, Y);
+				}
+			}
+		}
+		if (X1 < 0)
+		{
+			X0 = Y0 = 0;
+			X1 = Y1 = 0;
+		}
+		Job.bClipped = X0 == 0 || Y0 == 0 || X1 == C.W - 1 || Y1 == C.H - 1;
+		X0 = std::max(0, X0 - 1);
+		Y0 = std::max(0, Y0 - 1);
+		X1 = std::min(C.W - 1, X1 + 1);
+		Y1 = std::min(C.H - 1, Y1 + 1);
+
+		FLayerSpec CropSpec = Spec;
+		CropSpec.Width = X1 - X0 + 1;
+		CropSpec.Height = Y1 - Y0 + 1;
+		FCanvas Crop(CropSpec, FRGB{0.f, 0.f, 0.f}, 0.f);
+		for (int32_t Y = 0; Y < Crop.H; ++Y)
+		{
+			const float* Src = &C.Px[(static_cast<size_t>(Y + Y0) * C.W + X0) * 4];
+			std::copy(Src, Src + static_cast<size_t>(Crop.W) * 4, &Crop.Px[static_cast<size_t>(Y) * Crop.W * 4]);
+		}
+		BleedEdges(Crop);
+		ToBGRA8(Crop, Job.BGRA);
+		Job.W = Crop.W;
+		Job.H = Crop.H;
+		Job.FootX = FootX - X0;
+		Job.FootY = FootY - Y0;
+	}
+
+	/** Where a thing goes in the field, before its picture is painted. */
+	struct FPlacement
+	{
+		int32_t Job;
+		float X;
+		float Z;
+		/** Extra size over the ground's scale. */
+		float Jitter;
+		bool bFlip;
+		/** Kept low in front of the horse row behind it. */
+		bool bCapped;
+	};
+
+	/** Tallest a plant may stand at height Z, in plane units, so that the horses of the row behind it keep their legs. */
+	float CoverCapAt(float Z)
+	{
+		float Cap = 1e9f;
+		for (int32_t Row = 0; Row < Ground::NumRows; ++Row)
+		{
+			const float Behind = Ground::RowGroundZ[Row] - Z;
+			if (Behind >= 0.f)
+			{
+				Cap = std::min(Cap, 45.f + 0.75f * Behind);
+			}
+		}
+		return Cap;
+	}
+
+	void PaintFieldArt(uint32_t Seed, const FParallelFor& ParallelFor, FFieldArt& Out)
+	{
+		// The pictures: every pool's variants of every kind of thing.
+		std::vector<FSpriteJob> Jobs;
+		std::vector<int32_t> FirstJob[static_cast<int32_t>(EPool::Count)];
+		FRng VariantRng(Seed, 101);
+		for (int32_t PoolIndex = 0; PoolIndex < static_cast<int32_t>(EPool::Count); ++PoolIndex)
+		{
+			const FPool& Pool = Pools[PoolIndex];
+			// Each pool's trees go through a shuffled deck of kinds, the common ones twice, so that few repeat.
+			std::vector<EWoodTree> Deck = {EWoodTree::Broadleaf, EWoodTree::Oak, EWoodTree::Fir, EWoodTree::Birch, EWoodTree::Spruce, EWoodTree::Twin, EWoodTree::Pine, EWoodTree::Hazel, EWoodTree::Poplar, EWoodTree::CopperBeech, EWoodTree::Cherry, EWoodTree::Broadleaf, EWoodTree::Oak, EWoodTree::Fir, EWoodTree::Birch};
+			if (PoolIndex <= static_cast<int32_t>(EPool::FarTrees))
+			{
+				Deck.push_back(EWoodTree::Snag);
+			}
+			for (size_t I = Deck.size() - 1; I > 0; --I)
+			{
+				std::swap(Deck[I], Deck[static_cast<size_t>(VariantRng.IRange(0, static_cast<int32_t>(I)))]);
+			}
+			// Plane units at the nearest row's scale -> texels in this pool.
+			const float ToTexels = Pool.Density * Pool.Scale / NearRowScale;
+			for (int32_t Thing = 0; Thing < static_cast<int32_t>(EThing::Count); ++Thing)
+			{
+				FirstJob[PoolIndex].push_back(static_cast<int32_t>(Jobs.size()));
+				for (int32_t Variant = 0; Variant < Pool.Variants[Thing]; ++Variant)
+				{
+					FSpriteJob Job;
+					Job.Thing = static_cast<EThing>(Thing);
+					Job.Pool = static_cast<EPool>(PoolIndex);
+					Job.Seed = HashU(Seed ^ HashU(static_cast<uint32_t>(PoolIndex * 1000 + Thing * 100 + Variant)));
+					const float Pick = VariantRng.F();
+					switch (Job.Thing)
+					{
+					case EThing::Tree:
+						Job.Kind = static_cast<int32_t>(Deck[static_cast<size_t>(Variant) % Deck.size()]);
+						// About a broadleaf's crown radius; trees average 3.4 of these tall.
+						Job.Size = Pool.Density * Ground::TreeOverHorse * Ground::HorseHeight * Pool.Scale / 3.4f * VariantRng.Range(0.8f, 1.2f);
+						break;
+					case EThing::Bush:
+						Job.Kind = static_cast<int32_t>(Pick < 0.3f ? EBush::Leafy : (Pick < 0.47f ? EBush::Holly : (Pick < 0.67f ? EBush::Bramble : (Pick < 0.84f ? EBush::Rose : EBush::Elder))));
+						Job.Size = ToTexels * VariantRng.Range(150.f, 260.f);
+						break;
+					case EThing::Tuft:
+						Job.Kind = static_cast<int32_t>(Pick < 0.45f ? ETuft::Meadow : (Pick < 0.62f ? ETuft::Sedge : (Pick < 0.82f ? ETuft::Seeding : ETuft::Clover)));
+						Job.Size = ToTexels * (Job.Kind == static_cast<int32_t>(ETuft::Clover) ? VariantRng.Range(45.f, 70.f) : VariantRng.Range(55.f, 110.f));
+						break;
+					case EThing::Weed:
+						Job.Kind = static_cast<int32_t>(Pick < 0.2f ? EWeed::Ivy : (Pick < 0.42f ? EWeed::Dock : (Pick < 0.64f ? EWeed::Plantain : (Pick < 0.85f ? EWeed::Dandelion : EWeed::Nettle))));
+						Job.Size = ToTexels * (Job.Kind == static_cast<int32_t>(EWeed::Nettle) ? VariantRng.Range(90.f, 150.f) : (Job.Kind == static_cast<int32_t>(EWeed::Dandelion) || Job.Kind == static_cast<int32_t>(EWeed::Plantain) ? VariantRng.Range(40.f, 70.f) : VariantRng.Range(70.f, 120.f)));
+						break;
+					case EThing::Fern:
+						Job.Size = ToTexels * VariantRng.Range(80.f, 130.f);
+						break;
+					case EThing::Flowers:
+						Job.Kind = Variant % static_cast<int32_t>(EFlower::Count);
+						Job.Size = ToTexels * VariantRng.Range(30.f, 55.f);
+						break;
+					case EThing::Rock:
+						Job.Size = ToTexels * VariantRng.Range(30.f, 55.f);
+						break;
+					case EThing::Grass:
+						Job.Size = Pool.Density * Pool.Scale * VariantRng.Range(320.f, 420.f);
+						break;
+					case EThing::Turf:
+					default:
+						Job.Size = Pool.Density * Pool.Scale * VariantRng.Range(380.f, 620.f);
+						break;
+					}
+					Jobs.push_back(std::move(Job));
+				}
+			}
+		}
+
+		ParallelFor(static_cast<int32_t>(Jobs.size()), [&Jobs](int32_t Index) { PaintJob(Jobs[static_cast<size_t>(Index)]); });
+
+		// Pack the pictures into pages, the pools of each page group together, tallest first along shelves.
+		constexpr int32_t PageSize = 4096;
+		constexpr int32_t Gutter = 16;
+		Out.PageWidth = PageSize;
+		Out.PageHeights.clear();
+		Out.Pages.clear();
+		Out.Sprites.assign(Jobs.size(), FFieldSprite{});
+		std::vector<int32_t> Order(Jobs.size());
+		for (size_t I = 0; I < Order.size(); ++I)
+		{
+			Order[I] = static_cast<int32_t>(I);
+		}
+		std::stable_sort(Order.begin(), Order.end(), [&Jobs](int32_t A, int32_t B)
+		{
+			const int32_t GroupA = Pools[static_cast<int32_t>(Jobs[static_cast<size_t>(A)].Pool)].PageGroup;
+			const int32_t GroupB = Pools[static_cast<int32_t>(Jobs[static_cast<size_t>(B)].Pool)].PageGroup;
+			return GroupA != GroupB ? GroupA < GroupB : Jobs[static_cast<size_t>(A)].H > Jobs[static_cast<size_t>(B)].H;
+		});
+		int32_t Page = -1;
+		int32_t ShelfX = PageSize;
+		int32_t ShelfY = 0;
+		int32_t ShelfH = 0;
+		int32_t LastGroup = -1;
+		std::vector<int32_t> Used;
+		for (int32_t Index : Order)
+		{
+			const FSpriteJob& Job = Jobs[static_cast<size_t>(Index)];
+			const int32_t Group = Pools[static_cast<int32_t>(Job.Pool)].PageGroup;
+			const int32_t W = std::min(Job.W, PageSize - Gutter * 2);
+			const int32_t H = std::min(Job.H, PageSize - Gutter * 2);
+			if (Group != LastGroup || ShelfX + W + Gutter > PageSize)
+			{
+				ShelfY += ShelfH + Gutter;
+				ShelfX = Gutter;
+				ShelfH = 0;
+				LastGroup = Group;
+			}
+			if (Page < 0 || ShelfY + H + Gutter > PageSize)
+			{
+				++Page;
+				Used.push_back(0);
+				ShelfX = Gutter;
+				ShelfY = Gutter;
+				ShelfH = 0;
+			}
+			FFieldSprite& Sprite = Out.Sprites[static_cast<size_t>(Index)];
+			Sprite.Page = Page;
+			Sprite.X = ShelfX;
+			Sprite.Y = ShelfY;
+			Sprite.W = W;
+			Sprite.H = H;
+			Sprite.FootX = Job.FootX;
+			Sprite.FootY = Job.FootY;
+			ShelfX += W + Gutter;
+			ShelfH = std::max(ShelfH, H);
+			Used[static_cast<size_t>(Page)] = std::max(Used[static_cast<size_t>(Page)], ShelfY + ShelfH + Gutter);
+		}
+		for (int32_t Height : Used)
+		{
+			int32_t PageHeight = 256;
+			while (PageHeight < Height)
+			{
+				PageHeight *= 2;
+			}
+			Out.PageHeights.push_back(PageHeight);
+			Out.Pages.emplace_back(static_cast<size_t>(PageSize) * PageHeight * 4, uint8_t{0});
+		}
+		for (size_t Index = 0; Index < Jobs.size(); ++Index)
+		{
+			const FSpriteJob& Job = Jobs[Index];
+			const FFieldSprite& Sprite = Out.Sprites[Index];
+			std::vector<uint8_t>& Pixels = Out.Pages[static_cast<size_t>(Sprite.Page)];
+			for (int32_t Y = 0; Y < Sprite.H; ++Y)
+			{
+				const uint8_t* Src = &Job.BGRA[static_cast<size_t>(Y) * Job.W * 4];
+				std::copy(Src, Src + static_cast<size_t>(Sprite.W) * 4, &Pixels[(static_cast<size_t>(Sprite.Y + Y) * PageSize + Sprite.X) * 4]);
+			}
+		}
+
+		// Lay the field out.
+		std::vector<FPlacement> Placements;
+		FRng Rng(Seed, 102);
+		// Trees take their pool's variants in turn, so each is seen as seldom as can be; the rest pick at random.
+		int32_t NextTree[static_cast<int32_t>(EPool::Count)] = {};
+		auto Variant = [&](EPool PoolKind, EThing Thing)
+		{
+			const int32_t PoolIndex = static_cast<int32_t>(PoolKind);
+			const int32_t Count = std::max(1, Pools[PoolIndex].Variants[static_cast<int32_t>(Thing)]);
+			const int32_t Pick = Thing == EThing::Tree ? NextTree[PoolIndex]++ % Count : Rng.IRange(0, Count - 1);
+			return FirstJob[PoolIndex][static_cast<size_t>(Thing)] + Pick;
+		};
+		auto Place = [&](EThing Thing, EPool PoolKind, float X, float Z, float Jitter, bool bFlip, bool bCapped)
+		{
+			if (Pools[static_cast<int32_t>(PoolKind)].Variants[static_cast<int32_t>(Thing)] <= 0)
+			{
+				return;
+			}
+			X = std::fmod(X, Field::Period);
+			if (X < 0.f)
+			{
+				X += Field::Period;
+			}
+			Placements.push_back(FPlacement{Variant(PoolKind, Thing), X, Z, Jitter, bFlip, bCapped});
+		};
+
+		// Ground cover is scattered evenly over the log of the distance (1 / scale): as many things between half and
+		// full scale as between a quarter and half. Grass and turf, which must cover the ground, thicken with distance.
+		const uint32_t PatchSeed = Rng.Next();
+		constexpr int32_t PatchCells = 16;
+		auto PickSpot = [&](float MinScale, float MaxScale, float& OutX, float& OutZ)
+		{
+			// Plants gather in patches, with barer turf between.
+			for (int32_t Try = 0; Try < 8; ++Try)
+			{
+				OutX = Rng.Range(0.f, Field::Period);
+				const float Distance = std::pow(MaxScale / MinScale, Rng.F()) / MaxScale;
+				OutZ = ZAtScale(1.f / Distance);
+				const float Patch = Noise2(OutX / Field::Period * PatchCells, std::log(Distance) * 6.f, PatchCells, PatchSeed);
+				if (Rng.F() < 0.15f + 0.85f * SmoothStep(0.3f, 0.7f, Patch))
+				{
+					return;
+				}
+			}
+		};
+		// Grass and turf must cover the ground: their count per unit of height grows as 1 / scale^2, as their size
+		// shrinks with the scale, which is what a uniform 1 / scale gives.
+		auto PickCover = [&](float MinScale, float MaxScale, float& OutX, float& OutZ)
+		{
+			OutX = Rng.Range(0.f, Field::Period);
+			OutZ = ZAtScale(1.f / Lerp(1.f / MaxScale, 1.f / MinScale, Rng.F()));
+		};
+
+		float X = 0.f;
+		float Z = 0.f;
+		const float NearScale = Ground::ScaleAt(-1250.f);
+		for (int32_t I = 0; I < 520; ++I)
+		{
+			PickCover(Ground::ScaleAt(Field::FarEdgeZ - 5.f), NearScale, X, Z);
+			Place(EThing::Turf, CoverPoolAt(Z), X, Z, Rng.Range(0.8f, 1.25f), Rng.Chance(0.5f), false);
+		}
+		for (int32_t I = 0; I < 2600; ++I)
+		{
+			PickCover(0.09f, NearScale, X, Z);
+			Place(EThing::Grass, CoverPoolAt(Z), X, Z, Rng.Range(0.85f, 1.15f), Rng.Chance(0.5f), true);
+		}
+		struct FCoverMix
+		{
+			EThing Thing;
+			int32_t Count;
+			float MinScale;
+			bool bFlip;
+		};
+		const FCoverMix Mix[] = {{EThing::Tuft, 1000, 0.09f, true}, {EThing::Weed, 400, 0.1f, false}, {EThing::Bush, 45, 0.12f, false}, {EThing::Fern, 150, 0.12f, false}, {EThing::Flowers, 560, 0.09f, true}, {EThing::Rock, 26, 0.3f, false}};
+		for (const FCoverMix& Entry : Mix)
+		{
+			for (int32_t I = 0; I < Entry.Count; ++I)
+			{
+				PickSpot(Entry.MinScale, NearScale, X, Z);
+				Place(Entry.Thing, CoverPoolAt(Z), X, Z, Rng.Range(0.85f, 1.15f), Entry.bFlip && Rng.Chance(0.5f), true);
+			}
+		}
+		// Low bushes just in front of the horse rows, as along the crests of the old layers.
+		constexpr int32_t BushesPerRow = 36 / Ground::NumRows;
+		for (int32_t Row = 0; Row < Ground::NumRows; ++Row)
+		{
+			for (int32_t I = 0; I < BushesPerRow; ++I)
+			{
+				Z = Ground::RowGroundZ[Row] - Rng.Range(4.f, 14.f);
+				Place(EThing::Bush, CoverPoolAt(Z), (I + Rng.Range(0.15f, 0.85f)) * Field::Period / BushesPerRow, Z, Rng.Range(0.85f, 1.1f), false, true);
+			}
+		}
+
+		// About a third of the trees are left out, drawn on a stream of their own so the rest stay where they were.
+		FRng ThinRng(Seed, 103);
+		auto KeepTree = [&ThinRng]() { return !ThinRng.Chance(0.35f); };
+
+		// The far wood: rows of small trees from the far edge down to the far row, thinning out, with sunny glades.
+		const FNoiseField Glades(160.f, 40.f, static_cast<int32_t>(Field::Period), 3, Seed ^ 0x53u);
+		auto TreeRadius = [](float TreeZ) { return Ground::TreeOverHorse * Ground::HorseHeight * Ground::ScaleAt(TreeZ) / 3.4f; };
+		for (Z = Field::FarEdgeZ - 14.f; Z > 75.f; Z -= Z > 200.f ? Rng.Range(12.f, 22.f) : Rng.Range(26.f, 42.f))
+		{
+			X = Rng.Range(0.f, 150.f);
+			while (X < Field::Period)
+			{
+				const float TreeX = X;
+				const float TreeZ = Z + Rng.Range(-5.f, 5.f);
+				const float R = TreeRadius(TreeZ) * Rng.Range(0.8f, 1.25f);
+				X += std::max(40.f, R * (TreeZ > 200.f ? Rng.Range(4.f, 12.f) : Rng.Range(7.f, 18.f)));
+				if (Glades(TreeX, (Field::FarEdgeZ - TreeZ) * 2.f) > 0.62f && Rng.Chance(0.75f))
+				{
+					continue;
+				}
+				if (KeepTree())
+				{
+					Place(EThing::Tree, TreeZ > 300.f ? EPool::HazyTrees : EPool::FarTrees, TreeX, TreeZ, 1.f, false, false);
+				}
+			}
+		}
+		// The woods and the grove, where the far and middle rows of the old layers walked: trees along a line, some
+		// further down, with ferns at their feet.
+		struct FWood
+		{
+			float LineZ;
+			float SlopeShare;
+			EPool Pool;
+		};
+		const FWood Woods[] = {{45.f, 0.3f, EPool::MidTrees}, {-305.f, 0.25f, EPool::NearTrees}};
+		for (const FWood& Wood : Woods)
+		{
+			for (X = Rng.Range(0.f, 600.f); X < Field::Period;)
+			{
+				const float TreeX = X;
+				const float TreeZ = Wood.LineZ - (Rng.Chance(Wood.SlopeShare) ? Rng.Range(60.f, 260.f) : Rng.Range(2.f, 30.f));
+				const float R = TreeRadius(TreeZ) * Rng.Range(0.8f, 1.2f);
+				if (KeepTree())
+				{
+					Place(EThing::Tree, Wood.Pool, TreeX, TreeZ, 1.f, false, false);
+					for (int32_t Fern = 0; Fern < 2; ++Fern)
+					{
+						const float FernZ = TreeZ - Rng.Range(3.f, 15.f);
+						Place(EThing::Fern, CoverPoolAt(FernZ), TreeX + Rng.Range(-0.8f, 0.8f) * R, FernZ, Rng.Range(0.6f, 0.85f), false, true);
+					}
+				}
+				X += R * Rng.Range(3.f, 7.f);
+			}
+		}
+
+		// Items: each picture's size follows the scale of the ground under its foot.
+		Out.Items.clear();
+		Out.Items.reserve(Placements.size());
+		for (const FPlacement& Placed : Placements)
+		{
+			const FSpriteJob& Job = Jobs[static_cast<size_t>(Placed.Job)];
+			const FPool& Pool = Pools[static_cast<int32_t>(Job.Pool)];
+			FFieldItem Item;
+			Item.Sprite = Placed.Job;
+			Item.X = Placed.X;
+			Item.BaseZ = Placed.Z;
+			Item.UnitsPerTexel = Ground::ScaleAt(Placed.Z) / Pool.Scale / Pool.Density * Placed.Jitter;
+			if (Placed.bCapped)
+			{
+				const float Height = Job.FootY * Item.UnitsPerTexel;
+				const float Cap = CoverCapAt(Placed.Z);
+				if (Height > Cap)
+				{
+					Item.UnitsPerTexel *= Cap / Height;
+				}
+			}
+			Item.bFlip = Placed.bFlip;
+			Item.bFlat = Job.Thing == EThing::Turf;
+			Out.Items.push_back(Item);
+		}
+		std::stable_sort(Out.Items.begin(), Out.Items.end(), [](const FFieldItem& A, const FFieldItem& B)
+		{
+			return A.bFlat != B.bFlat ? A.bFlat : A.BaseZ > B.BaseZ;
+		});
+	}
+
 } // namespace
 
 const char* GetLayerName(ELayer Layer)
@@ -3315,11 +4284,7 @@ const char* GetLayerName(ELayer Layer)
 	case ELayer::Clouds: return "Clouds";
 	case ELayer::Mountains: return "Mountains";
 	case ELayer::FarHills: return "FarHills";
-	case ELayer::Farmland: return "Farmland";
-	case ELayer::Meadow: return "Meadow";
-	case ELayer::Woods: return "Woods";
-	case ELayer::Grove: return "Grove";
-	case ELayer::Foreground: return "Foreground";
+	case ELayer::FieldGround: return "FieldGround";
 	case ELayer::FrontTrees: return "FrontTrees";
 	default: return "Unknown";
 	}
@@ -3327,7 +4292,6 @@ const char* GetLayerName(ELayer Layer)
 
 FLayerSpec GetLayerSpec(ELayer Layer)
 {
-	// Each band reaches down far enough to stay hidden behind the next nearer layer's crest.
 	FLayerSpec Spec;
 	switch (Layer)
 	{
@@ -3359,38 +4323,12 @@ FLayerSpec GetLayerSpec(ELayer Layer)
 		Spec.TexelsPerUnit = 1.f;
 		Spec.TopZ = 580.f;
 		break;
-	// The wooded layers reach up past the top of the view, for their tallest trees, and down to the next layer's crest.
-	case ELayer::Farmland:
+	case ELayer::FieldGround:
+		// Plain colour down the slope, so it only needs detail along its far edge.
 		Spec.Width = 4096;
 		Spec.Height = 1024;
-		Spec.TexelsPerUnit = 1.f;
-		Spec.TopZ = 1000.f;
-		break;
-	case ELayer::Meadow:
-		Spec.Width = 4096;
-		Spec.Height = 1024;
-		Spec.TexelsPerUnit = 1.f;
-		Spec.TopZ = 1000.f;
-		break;
-	case ELayer::Woods:
-		Spec.Width = 4096;
-		Spec.Height = 2048;
-		Spec.TexelsPerUnit = 1.f;
-		Spec.TopZ = 1000.f;
-		break;
-	case ELayer::Grove:
-		Spec.Width = 4096;
-		Spec.Height = 2048;
-		Spec.TexelsPerUnit = 1.f;
-		Spec.TopZ = 1000.f;
-		Spec.bExtendDown = true;
-		break;
-	case ELayer::Foreground:
-		// A grassy strip along the bottom of the view; the turf carries on below it.
-		Spec.Width = 4096;
-		Spec.Height = 1024;
-		Spec.TexelsPerUnit = 1.f;
-		Spec.TopZ = -440.f;
+		Spec.TexelsPerUnit = 0.5f;
+		Spec.TopZ = 480.f;
 		Spec.bExtendDown = true;
 		break;
 	case ELayer::FrontTrees:
@@ -3440,32 +4378,10 @@ void PaintLayer(ELayer Layer, uint32_t Seed, std::vector<uint8_t>& OutBGRA)
 		ToBGRA8(C, OutBGRA);
 		break;
 	}
-	case ELayer::Farmland:
+	case ELayer::FieldGround:
 	{
-		FCanvas C(Spec, FRGB{0.4f, 0.55f, 0.3f}, 0.f);
-		PaintFarWood(C, LayerSeed);
-		ToBGRA8(C, OutBGRA);
-		break;
-	}
-	case ELayer::Meadow:
-	{
-		FCanvas C(Spec, FRGB{0.4f, 0.6f, 0.25f}, 0.f);
-		PaintWoodland(C, LayerSeed);
-		ToBGRA8(C, OutBGRA);
-		break;
-	}
-	case ELayer::Woods:
-	case ELayer::Grove:
-	{
-		FCanvas C(Spec, FRGB{0.45f, 0.7f, 0.25f}, 0.f);
-		PaintWoodSlope(C, LayerSeed, Layer == ELayer::Woods ? WoodsStyle : GroveStyle);
-		ToBGRA8(C, OutBGRA);
-		break;
-	}
-	case ELayer::Foreground:
-	{
-		FCanvas C(Spec, FRGB{0.45f, 0.7f, 0.25f}, 0.f);
-		PaintForeground(C, LayerSeed);
+		FCanvas C(Spec, GroundColorAt(Field::FarEdgeZ), 0.f);
+		PaintFieldGround(C, LayerSeed);
 		ToBGRA8(C, OutBGRA);
 		break;
 	}
@@ -3477,6 +4393,11 @@ void PaintLayer(ELayer Layer, uint32_t Seed, std::vector<uint8_t>& OutBGRA)
 		break;
 	}
 	}
+}
+
+void PaintField(uint32_t Seed, const FParallelFor& ParallelFor, FFieldArt& Out)
+{
+	PaintFieldArt(HashU(Seed * 31U + 0x3c6ef372U), ParallelFor, Out);
 }
 
 void Downsample(const std::vector<uint8_t>& Src, int32_t SrcWidth, int32_t SrcHeight, std::vector<uint8_t>& Dst, int32_t& OutWidth, int32_t& OutHeight)
