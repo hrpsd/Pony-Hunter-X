@@ -64,19 +64,20 @@ void AHuntingHUD::Flash(const FVector2D& ScreenPosition)
 	FlashAge = 0.f;
 }
 
-UTexture2D* AHuntingHUD::GetSoftDisc()
+UTexture2D* AHuntingHUD::GetDisc(bool bPremultiplied)
 {
-	if (SoftDisc)
+	TObjectPtr<UTexture2D>& Disc = bPremultiplied ? GlowDisc : SoftDisc;
+	if (Disc)
 	{
-		return SoftDisc;
+		return Disc;
 	}
 	constexpr int32 Size = 64;
-	SoftDisc = UTexture2D::CreateTransient(Size, Size, PF_B8G8R8A8, TEXT("T_HUD_SoftDisc"));
-	if (!SoftDisc)
+	Disc = UTexture2D::CreateTransient(Size, Size, PF_B8G8R8A8, bPremultiplied ? TEXT("T_HUD_GlowDisc") : TEXT("T_HUD_SoftDisc"));
+	if (!Disc)
 	{
 		return nullptr;
 	}
-	FTexture2DMipMap& Mip = SoftDisc->GetPlatformData()->Mips[0];
+	FTexture2DMipMap& Mip = Disc->GetPlatformData()->Mips[0];
 	FColor* Pixels = static_cast<FColor*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
 	for (int32 Y = 0; Y < Size; ++Y)
 	{
@@ -86,12 +87,14 @@ UTexture2D* AHuntingHUD::GetSoftDisc()
 			const float DY = (Y + 0.5f) / Size * 2.f - 1.f;
 			// A solid core with a soft rim.
 			const float Falloff = 1.f - FMath::SmoothStep(0.35f, 1.f, FMath::Sqrt(DX * DX + DY * DY));
-			Pixels[Y * Size + X] = FColor(255, 255, 255, static_cast<uint8>(Falloff * 255.f));
+			const uint8 Alpha = static_cast<uint8>(Falloff * 255.f);
+			const uint8 White = bPremultiplied ? Alpha : 255;
+			Pixels[Y * Size + X] = FColor(White, White, White, Alpha);
 		}
 	}
 	Mip.BulkData.Unlock();
-	SoftDisc->UpdateResource();
-	return SoftDisc;
+	Disc->UpdateResource();
+	return Disc;
 }
 
 FVector2D AHuntingHUD::DrawLine(UFont* Font, const FString& Text, FVector2D Position, const FLinearColor& Color, float Scale, float Align)
@@ -109,12 +112,14 @@ void AHuntingHUD::DrawPlate(FVector2D Position, FVector2D Size, float Alpha)
 
 void AHuntingHUD::DrawDisc(const FVector2D& Center, float Radius, const FLinearColor& Color, bool bAdditive)
 {
-	UTexture2D* Disc = GetSoftDisc();
+	UTexture2D* Disc = GetDisc(bAdditive);
 	if (!Disc || !Disc->GetResource())
 	{
 		return;
 	}
-	FCanvasTileItem Item(Center - FVector2D(Radius, Radius), Disc->GetResource(), FVector2D(Radius, Radius) * 2.f, Color);
+	// Added light has no alpha to fade it: the colour carries the fade instead.
+	const FLinearColor Tint = bAdditive ? FLinearColor(Color.R * Color.A, Color.G * Color.A, Color.B * Color.A, 1.f) : Color;
+	FCanvasTileItem Item(Center - FVector2D(Radius, Radius), Disc->GetResource(), FVector2D(Radius, Radius) * 2.f, Tint);
 	Item.BlendMode = bAdditive ? SE_BLEND_Additive : SE_BLEND_Translucent;
 	Canvas->DrawItem(Item);
 }

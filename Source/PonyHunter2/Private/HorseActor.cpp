@@ -12,6 +12,9 @@ namespace
 
 	/** Seconds a row change takes. */
 	constexpr float RowChangeSeconds = 1.6f;
+	/** How fast a hit horse's spin dies away (per second), and the spin speed, in degrees per second, at which it goes. */
+	constexpr float SpinSlowdown = 1.5f;
+	constexpr float SpinEndSpeed = 150.0f;
 	/** How much faster a startled horse goes, and for how long. */
 	constexpr float StartleBoost = 1.7f;
 	constexpr float StartleSeconds = 2.5f;
@@ -156,12 +159,24 @@ void AHorseActor::Tick(float DeltaTime)
 
 	if (!moving)
 	{
-		// Spin about the vertical axis, slowing down, and go once edge-on after slowing enough.
-		FRotator rotation = GetActorRotation();
-		rotation.Yaw += rotationSpeed * 30.0f * DeltaTime;
-		SetActorRotation(rotation);
-		rotationSpeed *= 0.99f;
-		if (rotationSpeed > -5.0f && ((int)rotation.Yaw % 360 > 90 || (int)rotation.Yaw % 360 > 270))
+		// Spin about the vertical axis, slowing down, but never slower than SpinEndSpeed. Once that slow, the horse
+		// goes as it turns edge-on, which comes every half turn from a quarter turn on.
+		const float speed = FMath::Max(FMath::Abs(rotationSpeed) * 30.0f, SpinEndSpeed);
+		float turn = spinAngle + speed * DeltaTime;
+		bool gone = false;
+		if (speed <= SpinEndSpeed)
+		{
+			const float edgeOn = 90.0f + FMath::CeilToFloat((spinAngle - 90.0f) / 180.0f) * 180.0f;
+			if (turn >= edgeOn)
+			{
+				turn = edgeOn;
+				gone = true;
+			}
+		}
+		spinAngle = turn;
+		SetActorRotation(FRotator(spinBase.Pitch, spinBase.Yaw - spinAngle, spinBase.Roll));
+		rotationSpeed *= FMath::Exp(-SpinSlowdown * DeltaTime);
+		if (gone)
 		{
 			Destroy();
 		}
@@ -264,6 +279,8 @@ void AHorseActor::Hit()
 	}
 	moving = false;
 	rotationSpeed = -60.0f;
+	spinAngle = 0.0f;
+	spinBase = GetActorRotation();
 	// Frozen in the pose it was hit in while it spins.
 	bgFlipbook->Stop();
 	fgFlipbook->Stop();

@@ -57,14 +57,20 @@ private:
 	FVector2D FlashPosition = FVector2D::ZeroVector;
 	float FlashAge = 100.f;
 
-	/** A soft white disc, drawn tinted for the flash, the specks and the golden pony's sparkles. */
+	/**
+	 * A soft white disc, drawn tinted: for the specks with its alpha, and for the flash and the golden pony's sparkles
+	 * added to the screen. Additive drawing ignores alpha, so that one has the fade in its colour (premultiplied).
+	 */
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> SoftDisc;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> GlowDisc;
 
 	/** Screen height over 1080: everything is sized from it. */
 	float UIScale = 1.f;
 
-	UTexture2D* GetSoftDisc();
+	UTexture2D* GetDisc(bool bPremultiplied);
 
 	/** Draws text with a shadow, Align 0 at the left of Position, 0.5 centred, 1 at the right. Returns its size. */
 	FVector2D DrawLine(UFont* Font, const FString& Text, FVector2D Position, const FLinearColor& Color, float Scale, float Align = 0.f);

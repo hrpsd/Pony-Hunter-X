@@ -106,6 +106,9 @@ private:
 	float startleTime = 0.0f;
 	bool startleJump = false;
 	float playRate = 0.0f;
+	/** Degrees the horse has turned since it was hit, and how it was turned then. */
+	float spinAngle = 0.0f;
+	FRotator spinBase = FRotator::ZeroRotator;
 	bool golden = false;
 	FLinearColor bodyColor = FLinearColor::White;
 	int32 sortIndex = 0;
