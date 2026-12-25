@@ -6,18 +6,12 @@
 #include "CountrysidePainter.h"
 #include "ParallaxLandscapeActor.h"
 
-#include "Camera/PlayerCameraManager.h"
-#include "GameFramework/PlayerController.h"
-
 namespace
 {
 	namespace Ground = CountrysidePainter::Ground;
 
 	/** Seconds a row change takes. */
 	constexpr float RowChangeSeconds = 1.6f;
-	/** How fast a hit horse's spin dies away (per second), and the spin speed, in degrees per second, at which it goes. */
-	constexpr float SpinSlowdown = 1.5f;
-	constexpr float SpinEndSpeed = 150.0f;
 	/** How much faster a startled horse goes, and for how long. */
 	constexpr float StartleBoost = 1.7f;
 	constexpr float StartleSeconds = 2.5f;
@@ -26,8 +20,6 @@ namespace
 AHorseActor::AHorseActor()
 {
 	PrimaryActorTick.bCanEverTick = true;
-
-	rotationSpeed = 0.0f;
 
 	horseRace = FMath::RandRange(0, 1);
 	horseGender = FMath::RandRange(0, 1);
@@ -162,25 +154,7 @@ void AHorseActor::Tick(float DeltaTime)
 
 	if (!moving)
 	{
-		// Spin about the vertical axis, slowing down, but never slower than SpinEndSpeed. Once that slow, the horse
-		// goes as it turns edge-on, which comes every half turn.
-		const float speed = FMath::Max(FMath::Abs(rotationSpeed) * 30.0f, SpinEndSpeed);
-		float turn = spinAngle + speed * DeltaTime;
-		bool gone = false;
-		if (speed <= SpinEndSpeed)
-		{
-			const float phase = EdgeOnSpinAngle();
-			const float edgeOn = phase + FMath::CeilToFloat((spinAngle - phase) / 180.0f) * 180.0f;
-			if (turn >= edgeOn)
-			{
-				turn = edgeOn;
-				gone = true;
-			}
-		}
-		spinAngle = turn;
-		SetActorRotation(FRotator(spinBase.Pitch, spinBase.Yaw - spinAngle, spinBase.Roll));
-		rotationSpeed *= FMath::Exp(-SpinSlowdown * DeltaTime);
-		if (gone)
+		if (spin.Advance(*this, DeltaTime))
 		{
 			Destroy();
 		}
@@ -275,22 +249,6 @@ void AHorseActor::SetSortPriority(int priority)
 	fgFlipbook->SetTranslucentSortPriority(priority + 1);
 }
 
-float AHorseActor::EdgeOnSpinAngle() const
-{
-	// The horse is flat in its own XZ plane, and it is seen edge-on when that plane runs through the camera: when its
-	// X axis points along the ground to the camera. The perspective camera sees the horses off to the side at an angle,
-	// so that is only a quarter turn for a horse right in front of it.
-	const APlayerController* PlayerController = GetWorld()->GetFirstPlayerController();
-	if (!PlayerController || !PlayerController->PlayerCameraManager)
-	{
-		return 90.0f;
-	}
-	const FVector toCamera = PlayerController->PlayerCameraManager->GetCameraLocation() - GetActorLocation();
-	const float edgeOnYaw = FMath::RadiansToDegrees(FMath::Atan2(toCamera.Y, toCamera.X));
-	// The spin turns the yaw down from spinBase.Yaw.
-	return FRotator::NormalizeAxis(spinBase.Yaw - edgeOnYaw);
-}
-
 void AHorseActor::Hit()
 {
 	if (!moving)
@@ -298,9 +256,7 @@ void AHorseActor::Hit()
 		return;
 	}
 	moving = false;
-	rotationSpeed = -60.0f;
-	spinAngle = 0.0f;
-	spinBase = GetActorRotation();
+	spin.Start(*this);
 	// Frozen in the pose it was hit in while it spins.
 	bgFlipbook->Stop();
 	fgFlipbook->Stop();

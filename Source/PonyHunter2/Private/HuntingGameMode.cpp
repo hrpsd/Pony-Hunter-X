@@ -8,9 +8,11 @@
 #include "HuntingHUD.h"
 #include "HorseActor.h"
 #include "Kismet/GameplayStatics.h"
+#include "PaperFlipbook.h"
 #include "PonyHighScores.h"
 #include "PonySounds.h"
 #include "ShakeCameraManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -28,6 +30,50 @@ AHuntingGameMode::AHuntingGameMode()
 
 	LandscapeClass = AParallaxLandscapeActor::StaticClass();
 	HUDClass = AHuntingHUD::StaticClass();
+
+	auto AddCritter = [this](const TCHAR* Name, float Height, float Speed, int32 Points, FIntPoint Rows) -> FCritterKind&
+	{
+		const FString Path = FString::Printf(TEXT("/Game/Critters/Flipbooks/%s.%s"), Name, Name);
+		ConstructorHelpers::FObjectFinder<UPaperFlipbook> Finder(*Path);
+		FCritterKind& Kind = Critters.AddDefaulted_GetRef();
+		Kind.Flipbook = Finder.Object;
+		Kind.Height = Height;
+		Kind.Speed = Speed;
+		Kind.Points = Points;
+		Kind.Rows = Rows;
+		return Kind;
+	};
+	// The pictures are 256 texels, a quarter of the horses', so the big ones keep off the nearest rows, where they
+	// would look blurred. The small and the fast score the most.
+	AddCritter(TEXT("Camel"), 800.f, 160.f, 50, FIntPoint(1, 4));
+	AddCritter(TEXT("Sauropod"), 1000.f, 130.f, 50, FIntPoint(2, 4));
+	AddCritter(TEXT("ManBiking"), 760.f, 420.f, 150, FIntPoint(1, 4));
+	AddCritter(TEXT("ManRunning"), 700.f, 330.f, 150, FIntPoint(1, 4)).bFacesRight = true;
+	AddCritter(TEXT("Hedgehog"), 260.f, 110.f, 150, FIntPoint(0, 2));
+	AddCritter(TEXT("HedgehogJump"), 480.f, 130.f, 200, FIntPoint(0, 2));
+	AddCritter(TEXT("Snail"), 280.f, 80.f, 100, FIntPoint(0, 1));
+	{
+		FCritterKind& Kangaroo = AddCritter(TEXT("Kangaroo"), 600.f, 380.f, 200, FIntPoint(1, 4));
+		Kangaroo.Hop = 170.f;
+		Kangaroo.HopLanding = 0.45f;
+	}
+	{
+		FCritterKind& Copter = AddCritter(TEXT("Copter"), 620.f, 380.f, 200, FIntPoint(2, 4));
+		Copter.Altitude = FVector2D(900.0, 1400.0);
+		Copter.Bob = 40.f;
+	}
+	{
+		FCritterKind& Fairy = AddCritter(TEXT("Fairy"), 460.f, 220.f, 250, FIntPoint(0, 3));
+		Fairy.bFacesRight = true;
+		Fairy.Altitude = FVector2D(350.0, 900.0);
+		Fairy.Bob = 70.f;
+	}
+	{
+		FCritterKind& Wasp = AddCritter(TEXT("Wasp"), 260.f, 330.f, 300, FIntPoint(0, 2));
+		Wasp.bFacesRight = true;
+		Wasp.Altitude = FVector2D(300.0, 900.0);
+		Wasp.Bob = 60.f;
+	}
 }
 
 void AHuntingGameMode::BeginPlay()
@@ -101,6 +147,37 @@ void AHuntingGameMode::Tick(float DeltaSeconds)
 		SpawnHorse();
 		const float Hardness = State == ERoundState::Playing && NumWaves > 1 ? static_cast<float>(Wave) / (NumWaves - 1) : 0.f;
 		SpawnTimer = State == ERoundState::Playing ? FMath::Lerp(1.7f, 0.7f, Hardness) : IdleSpawnInterval;
+	}
+
+	CritterTimer -= DeltaSeconds;
+	if (CritterTimer <= 0.f && Critters.Num() > 0)
+	{
+		SpawnCritter();
+		CritterTimer = FMath::FRandRange(CritterInterval.X, CritterInterval.Y);
+	}
+}
+
+void AHuntingGameMode::SpawnCritter()
+{
+	// Any kind but the last one.
+	int32 Index = FMath::RandHelper(Critters.Num());
+	if (Index == LastCritter)
+	{
+		Index = (Index + 1) % Critters.Num();
+	}
+	LastCritter = Index;
+	const FCritterKind& Kind = Critters[Index];
+	if (!Kind.Flipbook)
+	{
+		return;
+	}
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (ACritterActor* Critter = GetWorld()->SpawnActor<ACritterActor>(ACritterActor::StaticClass(), FTransform::Identity, SpawnParams))
+	{
+		// Numbered with the horses, so that each draws at a depth of its own.
+		Critter->Cross(Kind, FMath::RandRange(Kind.Rows.X, Kind.Rows.Y), FMath::RandBool(), Landscape, numHorses);
+		++numHorses;
 	}
 }
 
@@ -238,14 +315,26 @@ void AHuntingGameMode::ScoreHit(AHorseActor* Horse, const FVector2D& ScreenPosit
 		}
 		return;
 	}
+	AwardHit(BasePoints, Horse->GetRow(), Horse->IsJumping(), ScreenPosition);
+}
 
+void AHuntingGameMode::ScoreCritterHit(const ACritterActor* Critter, const FVector2D& ScreenPosition)
+{
+	if (Critter)
+	{
+		AwardHit(Critter->GetPoints(), Critter->GetRow(), false, ScreenPosition);
+	}
+}
+
+void AHuntingGameMode::AwardHit(int32 HitPoints, int32 Row, bool bAir, const FVector2D& ScreenPosition)
+{
+	AHuntingHUD* HUD = GetHuntingHUD();
 	const int32 OldMultiplier = GetComboMultiplier();
 	++Hits;
 	++Combo;
 	BestCombo = FMath::Max(BestCombo, Combo);
 	const int32 Multiplier = GetComboMultiplier();
-	const bool bAir = Horse->IsJumping();
-	const int32 Points = FMath::RoundToInt32(BasePoints * RowMultiplier(Horse->GetRow()) * (bAir ? 2.f : 1.f)) * Multiplier;
+	const int32 Points = FMath::RoundToInt32(HitPoints * RowMultiplier(Row) * (bAir ? 2.f : 1.f)) * Multiplier;
 	Score += Points;
 
 	PonySounds::Play(this, EPonySound::Hit);
@@ -259,7 +348,7 @@ void AHuntingGameMode::ScoreHit(AHorseActor* Horse, const FVector2D& ScreenPosit
 	}
 	if (HUD)
 	{
-		HUD->AddPopup(ScreenPosition, FString::Printf(TEXT("+%d"), Points), FLinearColor(1.f, 1.f, 1.f), 1.2f + 0.1f * Horse->GetRow());
+		HUD->AddPopup(ScreenPosition, FString::Printf(TEXT("+%d"), Points), FLinearColor(1.f, 1.f, 1.f), 1.2f + 0.1f * Row);
 		float Below = 40.f;
 		if (bAir)
 		{

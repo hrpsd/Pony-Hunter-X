@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 
+#include "HitSpin.h"
 #include "PaperFlipbookComponent.h"
 
 #include "HorseActor.generated.h"
@@ -47,7 +48,6 @@ public:
 	bool flipped;
 	bool moving = true;
 	float xSpeed;
-	float rotationSpeed;
 	
 	/** Share of the horses that jump now and then as they walk. */
 	UPROPERTY(EditAnywhere, Category = "Jump")
@@ -106,11 +106,8 @@ private:
 	float startleTime = 0.0f;
 	bool startleJump = false;
 	float playRate = 0.0f;
-	/** Degrees the horse has turned since it was hit, and how it was turned then. */
-	float spinAngle = 0.0f;
-	FRotator spinBase = FRotator::ZeroRotator;
-	/** The spin angle, modulo half a turn, at which the horse is seen edge-on from where the camera is. */
-	float EdgeOnSpinAngle() const;
+	/** The spin it goes out in once hit. */
+	FHitSpin spin;
 	bool golden = false;
 	FLinearColor bodyColor = FLinearColor::White;
 	int32 sortIndex = 0;

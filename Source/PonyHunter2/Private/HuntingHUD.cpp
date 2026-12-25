@@ -268,7 +268,7 @@ void AHuntingHUD::DrawStartScreen(const AHuntingGameMode& Game)
 	DrawLine(Large, TEXT("PONY HUNTER X"), Cursor, Gold, 3.2f * UIScale, 0.5f);
 	Cursor.Y += 110.f * UIScale;
 	const TCHAR* Lines[] = {
-		TEXT("Score as many hits as you can before time runs out."),
+		TEXT("Shoot ponies and passers-by before time runs out."),
 		TEXT("Far rows score more, and mid-air hits score double."),
 		TEXT("Hits in a row build a combo multiplier; a miss breaks it."),
 		TEXT("Trees and bushes stop your shots."),

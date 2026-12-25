@@ -8,6 +8,7 @@
 
 #include "MyPlayerController.generated.h"
 
+class ACritterActor;
 class AHorseActor;
 class UHorseHitMasks;
 class UInputAction;
@@ -51,6 +52,10 @@ public:
 	UPROPERTY(EditAnywhere, Category="Collision")
 	TObjectPtr<UHorseHitMasks> HitMasks;
 
+	/** The same for the passers-by; without it, shots go through them. Defaults to the CritterHitMasks asset. */
+	UPROPERTY(EditAnywhere, Category="Collision")
+	TObjectPtr<UHorseHitMasks> CritterHitMasks;
+
 	/** Channel of the fallback trace, used only when HitMasks is not set. */
 	UPROPERTY(EditAnywhere, Category="Collision")
 	TEnumAsByte<ECollisionChannel> TraceChannelProperty = ECC_WorldDynamic;
@@ -59,8 +64,8 @@ public:
 	USoundBase *rifleSound;
 
 private:
-	/** The front-most live horse with an opaque pixel under the shot, testing the horses in draw order. */
-	AHorseActor* FindHorseUnderShot(const FVector& Start, const FVector& Direction) const;
+	/** The front-most live horse or passer-by with an opaque pixel under the shot, testing them in draw order. */
+	AActor* FindTargetUnderShot(const FVector& Start, const FVector& Direction) const;
 
 	/** The horse whose collision the shot's line trace hits first. */
 	AHorseActor* TraceHorseUnderShot(const FVector& Start, const FVector& Direction) const;

@@ -13,6 +13,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "EngineUtils.h"
 
+#include "CritterActor.h"
 #include "CrosshairSpriteActor.h"
 #include "HorseActor.h"
 #include "HorseHitMasks.h"
@@ -34,6 +35,12 @@ AMyPlayerController::AMyPlayerController()
 	if (HitMasksAsset.Succeeded())
 	{
 		HitMasks = HitMasksAsset.Object;
+	}
+
+	static ConstructorHelpers::FObjectFinder<UHorseHitMasks> CritterHitMasksAsset(TEXT("/Game/Critters/CritterHitMasks.CritterHitMasks"));
+	if (CritterHitMasksAsset.Succeeded())
+	{
+		CritterHitMasks = CritterHitMasksAsset.Object;
 	}
 }
 
@@ -136,16 +143,32 @@ void AMyPlayerController::OnLeftMouseButtonClicked()
 	FVector2D PlanePoint;
 	const bool bOnPlane = Landscape && Landscape->RayToPlane(Location, Direction, PlanePoint);
 
-	AHorseActor* Horse = HitMasks ? FindHorseUnderShot(Location, Direction) : TraceHorseUnderShot(Location, Direction);
-	// Scenery in front of the front-most horse under the shot is in front of every horse behind it too.
-	const bool bBlocked = Horse && bOnPlane && Landscape->IsCoveredAt(PlanePoint, Horse->GetGroundZ());
-	if (Horse && !bBlocked)
+	AActor* Target = HitMasks ? FindTargetUnderShot(Location, Direction) : TraceHorseUnderShot(Location, Direction);
+	AHorseActor* Horse = Cast<AHorseActor>(Target);
+	ACritterActor* Critter = Cast<ACritterActor>(Target);
+	// Scenery in front of the front-most target under the shot is in front of all those behind it too.
+	const bool bBlocked = Target && bOnPlane && Landscape->IsCoveredAt(PlanePoint, Horse ? Horse->GetGroundZ() : Critter->GetGroundZ());
+	if (Target && !bBlocked)
 	{
-		UE_LOG(LogTemp, Log, TEXT("Shot hit %s"), *Horse->GetName());
-		Horse->Hit();
+		UE_LOG(LogTemp, Log, TEXT("Shot hit %s"), *Target->GetName());
+		if (Horse)
+		{
+			Horse->Hit();
+		}
+		else
+		{
+			Critter->Hit();
+		}
 		if (Game)
 		{
-			Game->ScoreHit(Horse, ScreenPosition);
+			if (Horse)
+			{
+				Game->ScoreHit(Horse, ScreenPosition);
+			}
+			else
+			{
+				Game->ScoreCritterHit(Critter, ScreenPosition);
+			}
 		}
 	}
 	else
@@ -158,29 +181,47 @@ void AMyPlayerController::OnLeftMouseButtonClicked()
 	}
 }
 
-AHorseActor* AMyPlayerController::FindHorseUnderShot(const FVector& Start, const FVector& Direction) const
+AActor* AMyPlayerController::FindTargetUnderShot(const FVector& Start, const FVector& Direction) const
 {
-	// Horses that are already falling don't stop the shot.
-	TArray<AHorseActor*> Horses;
+	struct FTarget
+	{
+		AActor* Actor;
+		const UHorseHitMasks* Masks;
+		/** The pictures it is drawn with; the horses have two. */
+		UPaperFlipbookComponent* Front;
+		UPaperFlipbookComponent* Back;
+	};
+	// Those already hit, spinning away, don't stop the shot.
+	TArray<FTarget> Targets;
 	for (TActorIterator<AHorseActor> It(GetWorld()); It; ++It)
 	{
 		if (It->moving)
 		{
-			Horses.Add(*It);
+			Targets.Add({*It, HitMasks, It->fgFlipbook, It->bgFlipbook});
+		}
+	}
+	if (CritterHitMasks)
+	{
+		for (TActorIterator<ACritterActor> It(GetWorld()); It; ++It)
+		{
+			if (It->IsLive())
+			{
+				Targets.Add({*It, CritterHitMasks, It->GetFlipbook(), nullptr});
+			}
 		}
 	}
 
-	// All the horses sit at the same depth, so what is in front is what draws last: the highest sort priority.
-	Horses.Sort([](const AHorseActor& A, const AHorseActor& B)
+	// They all sit at the same depth, so what is in front is what draws last: the highest sort priority.
+	Targets.Sort([](const FTarget& A, const FTarget& B)
 	{
-		return A.bgFlipbook->TranslucencySortPriority > B.bgFlipbook->TranslucencySortPriority;
+		return A.Front->TranslucencySortPriority > B.Front->TranslucencySortPriority;
 	});
 
-	for (AHorseActor* Horse : Horses)
+	for (const FTarget& Target : Targets)
 	{
-		if (HitMasks->HitsOpaquePixel(Horse->fgFlipbook, Start, Direction) || HitMasks->HitsOpaquePixel(Horse->bgFlipbook, Start, Direction))
+		if (Target.Masks->HitsOpaquePixel(Target.Front, Start, Direction) || (Target.Back && Target.Masks->HitsOpaquePixel(Target.Back, Start, Direction)))
 		{
-			return Horse;
+			return Target.Actor;
 		}
 	}
 	return nullptr;

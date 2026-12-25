@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 
+#include "CritterActor.h"
 #include "HorseActor.h"
 #include "ParallaxLandscapeActor.h"
 
@@ -42,6 +43,14 @@ public:
 	TSubclassOf<AParallaxLandscapeActor> LandscapeClass;
 
 	virtual void BeginPlay() override;
+
+	/** The passers-by that cross the field now and then, in and out of rounds. */
+	UPROPERTY(EditAnywhere, Category = "Critters")
+	TArray<FCritterKind> Critters;
+
+	/** Seconds from one passer-by to the next (min, max). */
+	UPROPERTY(EditAnywhere, Category = "Critters")
+	FVector2D CritterInterval = FVector2D(3.0, 8.0);
 
 	/** Length of a round, in seconds, split evenly into NumWaves waves that get harder one after the other. */
 	UPROPERTY(EditAnywhere, Category = "Round", meta = (ClampMin = "10"))
@@ -111,6 +120,9 @@ public:
 	/** Scores a shot that hit Horse, ScreenPosition being where it was aimed. */
 	void ScoreHit(AHorseActor* Horse, const FVector2D& ScreenPosition);
 
+	/** Scores a shot that hit a passer-by. */
+	void ScoreCritterHit(const ACritterActor* Critter, const FVector2D& ScreenPosition);
+
 	/** Scores a shot that missed, or that a bush or tree stopped (bBlocked). It startles the horses near PlanePoint. */
 	void ScoreMiss(const FVector2D& ScreenPosition, bool bBlocked, const FVector2D* PlanePoint);
 
@@ -131,6 +143,9 @@ private:
 	float WaveStartTime = 0.f;
 	float ResultsAge = 0.f;
 	float SpawnTimer = 0.f;
+	float CritterTimer = 1.5f;
+	/** The last passer-by sent, so that the next is another one. */
+	int32 LastCritter = INDEX_NONE;
 	int32 Score = 0;
 	int32 Combo = 0;
 	int32 BestCombo = 0;
@@ -143,6 +158,9 @@ private:
 	void StartRound();
 	void EndRound();
 	void SpawnHorse();
+	void SpawnCritter();
+	/** Adds a hit worth HitPoints on the nearest row, with the row, mid-air and combo multipliers, and shows it. */
+	void AwardHit(int32 HitPoints, int32 Row, bool bAir, const FVector2D& ScreenPosition);
 	class AHuntingHUD* GetHuntingHUD() const;
 	void ShakeCamera(float Amount) const;
 };
