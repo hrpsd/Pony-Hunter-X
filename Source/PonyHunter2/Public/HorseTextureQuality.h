@@ -16,7 +16,7 @@ class UWorld;
  *
  * The horse frames (the Pixels2D texture group) are not streamed, so their size is set as they load: the choice is
  * made at engine start, before the level loads. Override it with -HorseTextures=Full or -HorseTextures=Half.
- * Nothing changes in the editor.
+ * The painted scenery follows the same choice (see AParallaxLandscapeActor). Nothing changes in the editor.
  */
 UCLASS()
 class PONYHUNTER2_API UHorseTextureQuality : public UEngineSubsystem

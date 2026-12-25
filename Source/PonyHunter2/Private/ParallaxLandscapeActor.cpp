@@ -6,6 +6,7 @@
 #include "Camera/CameraTypes.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SceneComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -18,6 +19,7 @@
 #include "UObject/Package.h"
 
 #include "CountrysidePainter.h"
+#include "HorseTextureQuality.h"
 
 namespace
 {
@@ -63,8 +65,12 @@ namespace
 		ParallelFor(Count, [&Fn](int32 Index) { Fn(Index); });
 	}
 
-	UTexture2D* CreateTexture(int32 Width, int32 Height, bool bTileX, const FMipChain& Mips, const FString& Name)
+	/** Makes a texture of a painted mip chain, leaving out its first SkipMips levels. Width and Height are the first level's. */
+	UTexture2D* CreateTexture(int32 Width, int32 Height, bool bTileX, const FMipChain& Mips, int32 SkipMips, const FString& Name)
 	{
+		SkipMips = FMath::Clamp(SkipMips, 0, static_cast<int32>(Mips.size()) - 1);
+		Width = FMath::Max(1, Width >> SkipMips);
+		Height = FMath::Max(1, Height >> SkipMips);
 		const FName TextureName = MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), FName(*Name));
 		UTexture2D* Texture = UTexture2D::CreateTransient(Width, Height, PF_B8G8R8A8, TextureName);
 		if (!Texture)
@@ -75,7 +81,7 @@ namespace
 		FTexturePlatformData* PlatformData = Texture->GetPlatformData();
 		int32 MipWidth = Width;
 		int32 MipHeight = Height;
-		for (int32 MipIndex = 0; MipIndex < static_cast<int32>(Mips.size()); ++MipIndex)
+		for (int32 MipIndex = 0; MipIndex < static_cast<int32>(Mips.size()) - SkipMips; ++MipIndex)
 		{
 			FTexture2DMipMap* Mip = nullptr;
 			if (MipIndex == 0)
@@ -87,7 +93,7 @@ namespace
 				Mip = new FTexture2DMipMap(MipWidth, MipHeight, 1);
 				PlatformData->Mips.Add(Mip);
 			}
-			const std::vector<uint8_t>& Pixels = Mips[static_cast<size_t>(MipIndex)];
+			const std::vector<uint8_t>& Pixels = Mips[static_cast<size_t>(MipIndex + SkipMips)];
 			Mip->BulkData.Lock(LOCK_READ_WRITE);
 			void* Dest = Mip->BulkData.Realloc(static_cast<int64>(Pixels.size()));
 			FMemory::Memcpy(Dest, Pixels.data(), Pixels.size());
@@ -323,13 +329,27 @@ void AParallaxLandscapeActor::BuildLayers()
 		UE_LOG(LogTemp, Warning, TEXT("ParallaxLandscapeActor: %d field runs leave too little room for the sort priorities."), FieldRuns.Num());
 	}
 
+	// The scenery goes with the horses: at half resolution its largest mip level is left out. It is still painted at
+	// full size, which keeps the art and the cover masks the same.
+	const UHorseTextureQuality* Quality = GEngine ? GEngine->GetEngineSubsystem<UHorseTextureQuality>() : nullptr;
+	const int32 SkipMips = Quality && Quality->IsHalfResolution() ? 1 : 0;
+	uint64 TextureBytes = 0;
+	auto CountBytes = [&TextureBytes, SkipMips](const FMipChain& Mips)
+	{
+		for (size_t Mip = static_cast<size_t>(SkipMips); Mip < Mips.size(); ++Mip)
+		{
+			TextureBytes += Mips[Mip].size();
+		}
+	};
+
 	for (int32 Index = 0; Index < LayerStates.Num(); ++Index)
 	{
 		const ECountryLayer Layer = LayerStates[Index].Layer;
 		const FString LayerName = UTF8_TO_TCHAR(CountrysidePainter::GetLayerName(ToPainterLayer(Layer)));
 		const CountrysidePainter::FLayerSpec Spec = CountrysidePainter::GetLayerSpec(ToPainterLayer(Layer));
 
-		UTexture2D* Texture = CreateTexture(Spec.Width, Spec.Height, Spec.bTileX, Painted[static_cast<size_t>(Index)], FString::Printf(TEXT("T_Countryside_%s"), *LayerName));
+		UTexture2D* Texture = CreateTexture(Spec.Width, Spec.Height, Spec.bTileX, Painted[static_cast<size_t>(Index)], SkipMips, FString::Printf(TEXT("T_Countryside_%s"), *LayerName));
+		CountBytes(Painted[static_cast<size_t>(Index)]);
 		Painted[static_cast<size_t>(Index)] = FMipChain();
 
 		UMaterialInstanceDynamic* LayerMID = UMaterialInstanceDynamic::Create(Material, this);
@@ -341,13 +361,15 @@ void AParallaxLandscapeActor::BuildLayers()
 
 	for (int32 Page = 0; Page < static_cast<int32>(PageMips.size()); ++Page)
 	{
-		UTexture2D* Texture = CreateTexture(FieldArt.PageWidth, FieldArt.PageHeights[static_cast<size_t>(Page)], false, PageMips[static_cast<size_t>(Page)], FString::Printf(TEXT("T_Field_%d"), Page));
+		UTexture2D* Texture = CreateTexture(FieldArt.PageWidth, FieldArt.PageHeights[static_cast<size_t>(Page)], false, PageMips[static_cast<size_t>(Page)], SkipMips, FString::Printf(TEXT("T_Field_%d"), Page));
+		CountBytes(PageMips[static_cast<size_t>(Page)]);
 		PageMips[static_cast<size_t>(Page)] = FMipChain();
 		UMaterialInstanceDynamic* PageMID = UMaterialInstanceDynamic::Create(Material, this);
 		PageMID->SetTextureParameterValue(SpriteTextureParameter, Texture);
 		FieldTextures.Add(Texture);
 		FieldMaterials.Add(PageMID);
 	}
+	UE_LOG(LogTemp, Log, TEXT("ParallaxLandscapeActor: %s resolution scenery, %llu MB of textures"), SkipMips > 0 ? TEXT("half") : TEXT("full"), TextureBytes >> 20);
 	for (int32 Run = 0; Run < FieldRuns.Num(); ++Run)
 	{
 		FieldMeshes.Add(MakeMesh(FString::Printf(TEXT("Field_%d"), Run), FieldMaterials[RunPages[Run]], RunPriorities[Run]));
