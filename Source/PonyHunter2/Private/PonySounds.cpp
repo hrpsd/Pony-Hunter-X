@@ -87,39 +87,6 @@ namespace
 	{
 		switch (Sound)
 		{
-		case EPonySound::Hit:
-		{
-			// A thump and a falling yelp of a tone.
-			FTrack Track(0.35f);
-			Track.Noise(0.f, 0.06f, 0.5f, 0.9f, 60.f, 11);
-			Track.Tone(0.f, 0.25f, 320.f, 110.f, 0.8f, 12.f);
-			Track.Tone(0.02f, 0.3f, 900.f, 500.f, 0.25f, 14.f, 0.005f, 0.4f);
-			return Track.ToPCM();
-		}
-		case EPonySound::AirHit:
-		{
-			// A bright double chime, on top of the hit.
-			FTrack Track(0.5f);
-			Track.Tone(0.f, 0.25f, 1320.f, 1320.f, 0.35f, 9.f, 0.002f, 0.2f);
-			Track.Tone(0.09f, 0.4f, 1980.f, 1980.f, 0.3f, 7.f, 0.002f, 0.2f);
-			return Track.ToPCM();
-		}
-		case EPonySound::Miss:
-		{
-			// A dull puff of earth.
-			FTrack Track(0.25f);
-			Track.Noise(0.f, 0.25f, 0.08f, 2.2f, 18.f, 23, 0.004f);
-			return Track.ToPCM();
-		}
-		case EPonySound::Blocked:
-		{
-			// The bullet knocking into wood.
-			FTrack Track(0.25f);
-			Track.Tone(0.f, 0.2f, 620.f, 540.f, 0.7f, 30.f, 0.001f);
-			Track.Tone(0.f, 0.15f, 1380.f, 1300.f, 0.3f, 45.f, 0.001f);
-			Track.Noise(0.f, 0.03f, 0.7f, 0.6f, 120.f, 29);
-			return Track.ToPCM();
-		}
 		case EPonySound::Empty:
 		{
 			// The dry click of an empty chamber.
@@ -139,25 +106,6 @@ namespace
 			Track.Noise(0.45f, 0.03f, 0.85f, 1.0f, 140.f, 47);
 			Track.Tone(0.45f, 0.08f, 1200.f, 1000.f, 0.35f, 60.f, 0.0005f);
 			Track.Noise(0.52f, 0.02f, 0.9f, 0.6f, 200.f, 53);
-			return Track.ToPCM();
-		}
-		case EPonySound::Combo:
-		{
-			// A quick rising arpeggio.
-			FTrack Track(0.4f);
-			const float Notes[] = {784.f, 988.f, 1175.f, 1568.f};
-			for (int32 Note = 0; Note < 4; ++Note)
-			{
-				Track.Tone(Note * 0.055f, 0.16f, Notes[Note], Notes[Note], 0.3f, 14.f, 0.002f, 0.5f);
-			}
-			return Track.ToPCM();
-		}
-		case EPonySound::Penalty:
-		{
-			// A low, sour buzzer.
-			FTrack Track(0.6f);
-			Track.Tone(0.f, 0.55f, 155.f, 120.f, 0.55f, 2.5f, 0.01f, 1.f);
-			Track.Tone(0.f, 0.55f, 164.f, 127.f, 0.45f, 2.5f, 0.01f, 1.f);
 			return Track.ToPCM();
 		}
 		case EPonySound::RoundStart:
@@ -193,69 +141,6 @@ namespace
 			return TArray<uint8>();
 		}
 	}
-
-	/** State of the endless ambience, owned by its generator callback on the audio thread. */
-	struct FAmbience
-	{
-		FNoise Rng{97};
-		float WindLow = 0.f;
-		float WindBand = 0.f;
-		float Gust = 0.5f;
-		float GustTarget = 0.5f;
-		int32 GustSamplesLeft = 0;
-		// The current bird call: chirps left, samples into this chirp, and its pitch.
-		int32 SamplesToNextCall = SampleRate * 2;
-		int32 ChirpsLeft = 0;
-		int32 ChirpSample = 0;
-		int32 ChirpLength = 0;
-		int32 ChirpGap = 0;
-		float ChirpFrom = 0.f;
-		float ChirpTo = 0.f;
-		float ChirpGain = 0.f;
-		double ChirpPhase = 0.0;
-
-		float NextSample()
-		{
-			// Wind: a band of dull noise that swells and drops in slow gusts.
-			if (--GustSamplesLeft <= 0)
-			{
-				GustTarget = 0.25f + 0.75f * (Rng.Next() * 0.5f + 0.5f);
-				GustSamplesLeft = SampleRate * (1 + static_cast<int32>((Rng.Next() * 0.5f + 0.5f) * 3.f));
-			}
-			Gust += (GustTarget - Gust) * 0.00002f;
-			WindLow += (Rng.Next() - WindLow) * 0.02f;
-			WindBand += (WindLow - WindBand) * 0.004f;
-			float Out = (WindLow - WindBand) * 1.6f * Gust;
-
-			// Birds: now and then a call of a few quick chirps.
-			if (ChirpsLeft == 0 && --SamplesToNextCall <= 0)
-			{
-				ChirpsLeft = 2 + static_cast<int32>((Rng.Next() * 0.5f + 0.5f) * 4.f);
-				ChirpFrom = 2600.f + Rng.Next() * 700.f;
-				ChirpTo = ChirpFrom + 900.f + Rng.Next() * 600.f;
-				ChirpLength = static_cast<int32>(SampleRate * (0.05f + 0.03f * (Rng.Next() * 0.5f + 0.5f)));
-				ChirpGap = static_cast<int32>(SampleRate * (0.04f + 0.05f * (Rng.Next() * 0.5f + 0.5f)));
-				ChirpGain = 0.05f + 0.06f * (Rng.Next() * 0.5f + 0.5f);
-				ChirpSample = 0;
-				SamplesToNextCall = SampleRate * 2 + static_cast<int32>((Rng.Next() * 0.5f + 0.5f) * SampleRate * 5.f);
-			}
-			if (ChirpsLeft > 0)
-			{
-				if (ChirpSample < ChirpLength)
-				{
-					const float T = static_cast<float>(ChirpSample) / ChirpLength;
-					ChirpPhase += FMath::Lerp(ChirpFrom, ChirpTo, T) / SampleRate;
-					Out += FMath::Sin(static_cast<float>(ChirpPhase * UE_TWO_PI)) * FMath::Sin(T * UE_PI) * ChirpGain;
-				}
-				if (++ChirpSample >= ChirpLength + ChirpGap)
-				{
-					ChirpSample = 0;
-					--ChirpsLeft;
-				}
-			}
-			return Out;
-		}
-	};
 
 	USoundWaveProcedural* MakeWave(float Seconds)
 	{
@@ -305,26 +190,4 @@ void PonySounds::Play(const UObject* WorldContext, EPonySound Sound, float Volum
 			Playing->Stop();
 		}
 	}), Seconds + 0.1f, false);
-}
-
-UAudioComponent* PonySounds::StartAmbience(AActor* Owner, float Volume)
-{
-	if (!Owner || !Owner->GetWorld())
-	{
-		return nullptr;
-	}
-	USoundWaveProcedural* Wave = MakeWave(INDEFINITELY_LOOPING_DURATION);
-	TSharedRef<FAmbience> State = MakeShared<FAmbience>();
-	Wave->OnSoundWaveProceduralUnderflow.BindLambda([State](USoundWaveProcedural* InWave, int32 SamplesRequired)
-	{
-		const int32 Count = FMath::Max(SamplesRequired, 1024);
-		TArray<int16> Block;
-		Block.SetNumUninitialized(Count);
-		for (int32 I = 0; I < Count; ++I)
-		{
-			Block[I] = static_cast<int16>(FMath::Clamp(State->NextSample(), -1.f, 1.f) * 32000.f);
-		}
-		InWave->QueueAudio(reinterpret_cast<const uint8*>(Block.GetData()), Count * 2);
-	});
-	return UGameplayStatics::SpawnSound2D(Owner, Wave, Volume, 1.f, 0.f, nullptr, false, false);
 }

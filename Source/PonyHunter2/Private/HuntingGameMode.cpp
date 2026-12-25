@@ -8,10 +8,12 @@
 #include "HuntingHUD.h"
 #include "HorseActor.h"
 #include "Kismet/GameplayStatics.h"
+#include "Components/AudioComponent.h"
 #include "PaperFlipbook.h"
 #include "PonyHighScores.h"
 #include "PonySounds.h"
 #include "ShakeCameraManager.h"
+#include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -30,6 +32,9 @@ AHuntingGameMode::AHuntingGameMode()
 
 	LandscapeClass = AParallaxLandscapeActor::StaticClass();
 	HUDClass = AHuntingHUD::StaticClass();
+
+	static ConstructorHelpers::FObjectFinder<USoundBase> AmbienceAsset(TEXT("/Game/Sounds/BirdsLoop.BirdsLoop"));
+	AmbienceSound = AmbienceAsset.Object;
 
 	auto AddCritter = [this](const TCHAR* Name, float Height, float Speed, int32 Points, FIntPoint Rows) -> FCritterKind&
 	{
@@ -99,7 +104,7 @@ void AHuntingGameMode::BeginPlay()
 		HighScores = Cast<UPonyHighScores>(UGameplayStatics::CreateSaveGameObject(UPonyHighScores::StaticClass()));
 	}
 
-	Ambience = PonySounds::StartAmbience(this, 0.6f);
+	Ambience = UGameplayStatics::SpawnSound2D(this, AmbienceSound, AmbienceVolume, 1.f, 0.f, nullptr, false, false);
 }
 
 const TArray<int32>& AHuntingGameMode::GetHighScores() const
@@ -306,7 +311,6 @@ void AHuntingGameMode::ScoreHit(AHorseActor* Horse, const FVector2D& ScreenPosit
 		Score = FMath::Max(0, Score - GoldenPenalty);
 		Combo = 0;
 		ShakeCamera(10.f);
-		PonySounds::Play(this, EPonySound::Penalty);
 		if (HUD)
 		{
 			HUD->AddPopup(ScreenPosition, FString::Printf(TEXT("-%d"), GoldenPenalty), FLinearColor(1.f, 0.25f, 0.2f), 1.5f);
@@ -337,15 +341,6 @@ void AHuntingGameMode::AwardHit(int32 HitPoints, int32 Row, bool bAir, const FVe
 	const int32 Points = FMath::RoundToInt32(HitPoints * RowMultiplier(Row) * (bAir ? 2.f : 1.f)) * Multiplier;
 	Score += Points;
 
-	PonySounds::Play(this, EPonySound::Hit);
-	if (bAir)
-	{
-		PonySounds::Play(this, EPonySound::AirHit, 0.8f);
-	}
-	if (Multiplier > OldMultiplier)
-	{
-		PonySounds::Play(this, EPonySound::Combo, 0.8f);
-	}
 	if (HUD)
 	{
 		HUD->AddPopup(ScreenPosition, FString::Printf(TEXT("+%d"), Points), FLinearColor(1.f, 1.f, 1.f), 1.2f + 0.1f * Row);
@@ -366,7 +361,6 @@ void AHuntingGameMode::AwardHit(int32 HitPoints, int32 Row, bool bAir, const FVe
 void AHuntingGameMode::ScoreMiss(const FVector2D& ScreenPosition, bool bBlocked, const FVector2D* PlanePoint)
 {
 	Combo = 0;
-	PonySounds::Play(this, bBlocked ? EPonySound::Blocked : EPonySound::Miss, 0.8f);
 	if (AHuntingHUD* HUD = GetHuntingHUD())
 	{
 		if (bBlocked)

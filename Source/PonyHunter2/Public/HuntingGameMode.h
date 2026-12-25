@@ -12,6 +12,7 @@
 #include "HuntingGameMode.generated.h"
 
 class UAudioComponent;
+class USoundBase;
 class UPonyHighScores;
 
 /** Where the game is: waiting for the first click, in a timed round, or showing a round's results. */
@@ -51,6 +52,13 @@ public:
 	/** Seconds from one passer-by to the next (min, max). */
 	UPROPERTY(EditAnywhere, Category = "Critters")
 	FVector2D CritterInterval = FVector2D(3.0, 8.0);
+
+	/** Plays in the background, on the start screen and in rounds; the asset itself loops. Defaults to BirdsLoop. */
+	UPROPERTY(EditAnywhere, Category = "Sound")
+	TObjectPtr<USoundBase> AmbienceSound;
+
+	UPROPERTY(EditAnywhere, Category = "Sound", meta = (ClampMin = "0"))
+	float AmbienceVolume = 0.4f;
 
 	/** Length of a round, in seconds, split evenly into NumWaves waves that get harder one after the other. */
 	UPROPERTY(EditAnywhere, Category = "Round", meta = (ClampMin = "10"))
